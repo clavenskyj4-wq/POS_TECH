@@ -1,0 +1,1142 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  TrendingUp,
+  Receipt,
+  Package,
+  Users,
+  Calendar,
+  ArrowRight,
+  AlertTriangle,
+  CheckCircle2,
+  Wifi,
+  WifiOff,
+  RefreshCw,
+  HardDrive,
+  ShoppingCart,
+  Maximize2,
+  Trash2,
+  PauseCircle,
+  CreditCard,
+  Plus,
+  Minus,
+  ScanBarcode,
+  CupSoda,
+  Utensils,
+  Sparkles,
+  Monitor,
+  LayoutGrid,
+  Lock,
+} from 'lucide-react';
+import {
+  AreaChart,
+  Area,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  ResponsiveContainer,
+  PieChart,
+  Pie,
+  Cell,
+} from 'recharts';
+import { useLiveQuery } from 'dexie-react-hooks';
+import { db } from '../offline/dexieDb';
+import { useTenant } from '../contexts/TenantContext';
+import { useAuth } from '../contexts/AuthContext';
+import { useToast } from '../contexts/ToastContext';
+import { useDrafts } from '../contexts/DraftContext';
+import { ProductImage } from '../components/common/ProductImage';
+import { ConfirmModal } from '../components/common/ConfirmModal';
+import { PaymentModal } from '../components/pos/PaymentModal';
+import { completeSale, type CheckoutPaymentLine } from '../services/posService';
+import { DEFAULT_CURRENCY, getCurrencySymbol } from '../utils/currencies';
+import {
+  formatCompactCurrency,
+  formatCurrency,
+  formatNumber,
+  formatRelativeTime,
+  generateUuid,
+} from '../utils/formatters';
+import type {
+  AppModuleId,
+  CartItem,
+  Product,
+  SinglePaymentMethod,
+} from '../types/database';
+
+interface DashboardPageProps {
+  onNavigate: (mod: AppModuleId) => void;
+}
+
+type PeriodFilter = 'day' | 'week' | 'month' | 'year';
+
+const PERIOD_LABELS: Record<PeriodFilter, string> = {
+  day: "Aujourd'hui",
+  week: 'Cette semaine',
+  month: 'Ce mois',
+  year: 'Cette année',
+};
+
+const CAT_ICONS: Record<string, React.FC<{ className?: string }>> = {
+  CupSoda,
+  Utensils,
+  Sparkles,
+  Monitor,
+  LayoutGrid,
+};
+
+export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
+  const {
+    activeTenant,
+    activeTenantId,
+    settings,
+    isOnline,
+    lastSyncAt,
+    pendingSyncCount,
+    triggerSync,
+    syncMode,
+  } = useTenant();
+  const { user } = useAuth();
+  const { showToast } = useToast();
+  const { openSaleReceipt } = useDrafts();
+
+  const [period, setPeriod] = useState<PeriodFilter>('week');
+  const [storageMb, setStorageMb] = useState<string>('12.5 MB');
+
+  // Embedded POS state
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
+  const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
+  const [posSearch, setPosSearch] = useState('');
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [confirmClearCart, setConfirmClearCart] = useState(false);
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+
+  useEffect(() => {
+    if (navigator.storage && navigator.storage.estimate) {
+      navigator.storage.estimate().then((est) => {
+        if (est.usage) {
+          const mb = Math.max(0.4, est.usage / (1024 * 1024));
+          setStorageMb(`${mb.toFixed(1)} MB`);
+        }
+      });
+    }
+  }, []);
+
+  // Live IndexedDB queries strictly scoped by activeTenantId
+  const sales = useLiveQuery(
+    () => db.sales.where('tenant_id').equals(activeTenantId).toArray(),
+    [activeTenantId]
+  ) || [];
+  const saleItems = useLiveQuery(
+    () => db.saleItems.where('tenant_id').equals(activeTenantId).toArray(),
+    [activeTenantId]
+  ) || [];
+  const payments = useLiveQuery(
+    () => db.payments.where('tenant_id').equals(activeTenantId).toArray(),
+    [activeTenantId]
+  ) || [];
+  const products = useLiveQuery(
+    () => db.products.where('tenant_id').equals(activeTenantId).toArray(),
+    [activeTenantId]
+  ) || [];
+  const categories = useLiveQuery(
+    () => db.categories.where('tenant_id').equals(activeTenantId).sortBy('sort_order'),
+    [activeTenantId]
+  ) || [];
+  const customers = useLiveQuery(
+    () => db.customers.where('tenant_id').equals(activeTenantId).toArray(),
+    [activeTenantId]
+  ) || [];
+  const auditLogs = useLiveQuery(
+    () => db.auditLogs.where('tenant_id').equals(activeTenantId).reverse().sortBy('created_at'),
+    [activeTenantId]
+  ) || [];
+  const cashRegisters = useLiveQuery(
+    () => db.cashRegisters.where('tenant_id').equals(activeTenantId).toArray(),
+    [activeTenantId]
+  );
+
+  const isRegisterOpen =
+    cashRegisters === undefined ? true : cashRegisters.some((r) => r.status === 'open');
+  const selectedCustomer = customers.find((c) => c.id === selectedCustomerId);
+
+  const currency = settings?.currency || DEFAULT_CURRENCY;
+  const currencySymbol = settings?.currency_symbol || getCurrencySymbol(currency);
+  const taxRate = settings?.tax_rate ?? 10;
+
+  // Set default category to first category (Boissons) on initial load to match reference image
+  useEffect(() => {
+    if (categories.length > 0 && selectedCategoryId === 'all') {
+      setSelectedCategoryId(categories[0].id);
+    }
+  }, [categories, selectedCategoryId]);
+
+  const validSales = useMemo(
+    () => sales.filter((s) => s.status !== 'cancelled' && s.status !== 'refunded'),
+    [sales]
+  );
+
+  const filteredSales = useMemo(() => {
+    const now = new Date();
+    const cutoff = new Date(now);
+    if (period === 'day') {
+      cutoff.setHours(0, 0, 0, 0);
+    } else if (period === 'week') {
+      cutoff.setDate(now.getDate() - 7);
+    } else if (period === 'month') {
+      cutoff.setDate(now.getDate() - 30);
+    } else {
+      cutoff.setFullYear(now.getFullYear() - 1);
+    }
+    return validSales.filter((s) => new Date(s.created_at) >= cutoff);
+  }, [validSales, period]);
+
+  const filteredSaleIds = useMemo(() => new Set(filteredSales.map((s) => s.id)), [filteredSales]);
+
+  const kpis = useMemo(() => {
+    const totalRevenue = filteredSales.reduce((acc, s) => acc + s.total, 0);
+    const txCount = filteredSales.length;
+    const unitsSold = saleItems
+      .filter((si) => filteredSaleIds.has(si.sale_id))
+      .reduce((acc, si) => acc + si.quantity, 0);
+    const activeClients = customers.length;
+    return { totalRevenue, txCount, unitsSold, activeClients };
+  }, [filteredSales, filteredSaleIds, saleItems, customers.length]);
+
+  // Sales Chart Series
+  const chartData = useMemo(() => {
+    if (period === 'day') {
+      const hours = ['08h', '10h', '12h', '14h', '16h', '18h', '20h'];
+      return hours.map((label, idx) => {
+        const minH = 8 + idx * 2;
+        const maxH = minH + 2;
+        const val = filteredSales
+          .filter((s) => {
+            const h = new Date(s.created_at).getHours();
+            return h >= minH && h < maxH;
+          })
+          .reduce((a, s) => a + s.total, 0);
+        return { name: label, total: Math.round(val * 100) / 100 };
+      });
+    }
+    if (period === 'week') {
+      const days = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
+      const map: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 0: 0 };
+      filteredSales.forEach((s) => {
+        const d = new Date(s.created_at).getDay();
+        map[d] = (map[d] || 0) + s.total;
+      });
+      const order = [1, 2, 3, 4, 5, 6, 0];
+      return order.map((dayNum, i) => ({
+        name: days[i],
+        total: Math.round((map[dayNum] || 0) * 100) / 100,
+      }));
+    }
+    if (period === 'month') {
+      return ['Sem 1', 'Sem 2', 'Sem 3', 'Sem 4'].map((label, idx) => {
+        const now = Date.now();
+        const start = now - (4 - idx) * 7 * 86400_000;
+        const end = now - (3 - idx) * 7 * 86400_000;
+        const val = filteredSales
+          .filter((s) => {
+            const t = new Date(s.created_at).getTime();
+            return t >= start && t < end;
+          })
+          .reduce((a, s) => a + s.total, 0);
+        return { name: label, total: Math.round(val * 100) / 100 };
+      });
+    }
+    const months = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'];
+    return months.map((m, idx) => {
+      const val = filteredSales
+        .filter((s) => new Date(s.created_at).getMonth() === idx)
+        .reduce((a, s) => a + s.total, 0);
+      return { name: m, total: Math.round(val * 100) / 100 };
+    });
+  }, [filteredSales, period]);
+
+  // Top 4 Best Selling Products
+  const topProducts = useMemo(() => {
+    const qtyMap = new Map<string, number>();
+    saleItems.forEach((si) => {
+      qtyMap.set(si.product_id, (qtyMap.get(si.product_id) || 0) + si.quantity);
+    });
+    const list = products
+      .map((p) => ({ product: p, qty: qtyMap.get(p.id) || 0 }))
+      .sort((a, b) => b.qty - a.qty)
+      .slice(0, 4);
+    const maxQty = Math.max(1, list[0]?.qty || 1);
+    return list.map((item) => ({ ...item, pct: Math.round((item.qty / maxQty) * 100) }));
+  }, [products, saleItems]);
+
+  // Low stock alerts
+  const lowStockProducts = useMemo(() => {
+    return products
+      .filter((p) => p.stock_qty <= p.min_stock_threshold)
+      .sort((a, b) => a.stock_qty - b.stock_qty)
+      .slice(0, 4);
+  }, [products]);
+
+  // Payment breakdown donut
+  const paymentBreakdown = useMemo(() => {
+    const sums: Record<SinglePaymentMethod, number> = {
+      cash: 0,
+      card: 0,
+      mobile_money: 0,
+      credit: 0,
+      store_credit: 0,
+    };
+    payments
+      .filter((p) => filteredSaleIds.has(p.sale_id))
+      .forEach((p) => {
+        sums[p.method] = (sums[p.method] || 0) + p.amount;
+      });
+    const sumAll = sums.cash + sums.card + sums.mobile_money + sums.credit + sums.store_credit;
+    const total = Math.max(0.01, sumAll);
+    const data = [
+      { name: 'Espèces', value: sums.cash, pct: ((sums.cash / total) * 100).toFixed(1), color: '#0875F9' },
+      { name: 'Carte Bancaire', value: sums.card, pct: ((sums.card / total) * 100).toFixed(1), color: '#10B981' },
+      { name: 'Mobile Money', value: sums.mobile_money, pct: ((sums.mobile_money / total) * 100).toFixed(1), color: '#F59E0B' },
+      { name: 'Crédit', value: sums.credit, pct: ((sums.credit / total) * 100).toFixed(1), color: '#7042DB' },
+    ];
+    if (sums.store_credit > 0) {
+      data.push({
+        name: 'Avoir client',
+        value: sums.store_credit,
+        pct: ((sums.store_credit / total) * 100).toFixed(1),
+        color: '#06B6D4',
+      });
+    }
+    return {
+      total: sumAll,
+      data,
+    };
+  }, [payments, filteredSaleIds]);
+
+  // Embedded POS filtered products
+  const posProducts = useMemo(() => {
+    const q = posSearch.trim().toLowerCase();
+    return products
+      .filter((p) => p.is_active)
+      .filter((p) => (q ? true : selectedCategoryId === 'all' || p.category_id === selectedCategoryId))
+      .filter((p) => !q || p.name.toLowerCase().includes(q) || p.barcode.includes(q) || p.sku.toLowerCase().includes(q))
+      .slice(0, 6);
+  }, [products, selectedCategoryId, posSearch]);
+
+  const addToCart = (prod: Product) => {
+    if (!isRegisterOpen) {
+      showToast(
+        'Caisse fermée',
+        'La caisse est fermée par un administrateur. Aucune vente n’est possible.',
+        'error'
+      );
+      return;
+    }
+    if (prod.stock_qty <= 0) {
+      showToast('Rupture de stock', `${prod.name} n'est plus disponible en stock.`, 'warning');
+      return;
+    }
+    setCart((prev) => {
+      const idx = prev.findIndex((i) => i.product.id === prod.id);
+      if (idx >= 0) {
+        const nextQty = prev[idx].quantity + 1;
+        if (nextQty > prod.stock_qty) {
+          showToast('Stock maximal atteint', `Seulement ${prod.stock_qty} en stock.`, 'warning');
+          return prev;
+        }
+        return prev.map((i, k) => (k === idx ? { ...i, quantity: nextQty } : i));
+      }
+      return [...prev, { product: prod, quantity: 1 }];
+    });
+  };
+
+  const updateCartQty = (productId: string, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((i) => {
+          if (i.product.id !== productId) return i;
+          const next = i.quantity + delta;
+          if (next <= 0) return null;
+          if (next > i.product.stock_qty) return i;
+          return { ...i, quantity: next };
+        })
+        .filter(Boolean) as CartItem[]
+    );
+  };
+
+  const cartSubtotal = cart.reduce((a, i) => a + i.product.sale_price * i.quantity, 0);
+  const cartTax = Math.round(cartSubtotal * (taxRate / 100) * 100) / 100;
+  const cartTotal = Math.round((cartSubtotal + cartTax) * 100) / 100;
+
+  const handleBarcodeEnter = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter' && posSearch.trim()) {
+      const exact = products.find(
+        (p) => p.barcode === posSearch.trim() || p.sku.toLowerCase() === posSearch.trim().toLowerCase()
+      );
+      if (exact) {
+        addToCart(exact);
+        setPosSearch('');
+      } else if (posProducts.length === 1) {
+        addToCart(posProducts[0]);
+        setPosSearch('');
+      }
+    }
+  };
+
+  const handleSuspendCart = async () => {
+    if (cart.length === 0) return;
+    await db.suspendedCarts.add({
+      id: generateUuid(),
+      tenant_id: activeTenantId,
+      label: `Panier ${new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`,
+      items: cart.map((c) => ({
+        product_id: c.product.id,
+        product_name: c.product.name,
+        unit_price: c.product.sale_price,
+        quantity: c.quantity,
+      })),
+      created_at: new Date().toISOString(),
+    });
+    setCart([]);
+    showToast('Panier suspendu', 'Retrouvez ce ticket dans le module Point de Vente.', 'info');
+  };
+
+  const handleCheckoutConfirm = async (paymentLines: CheckoutPaymentLine[], notes?: string) => {
+    if (!user) return;
+    const result = await completeSale({
+      tenantId: activeTenantId,
+      cashierId: user.id,
+      cashierName: user.full_name,
+      customerId: selectedCustomer?.id,
+      customerName: selectedCustomer?.full_name,
+      items: cart,
+      taxRate,
+      discountAmount: 0,
+      payments: paymentLines,
+      allowPartial: settings?.allow_partial_payments ?? true,
+      notes,
+      isOffline: !isOnline,
+    });
+    setCart([]);
+    setSelectedCustomerId('');
+    openSaleReceipt({
+      tenantId: activeTenantId,
+      sale: result.sale,
+      items: result.items,
+      payments: result.payments,
+    });
+    if (isOnline) {
+      triggerSync();
+    }
+  };
+
+  const MiniBars = () => (
+    <div className="flex items-end gap-1 h-9 opacity-45">
+      {[32, 48, 40, 62, 54, 78, 95].map((h, i) => (
+        <span
+          key={i}
+          style={{ height: `${h}%` }}
+          className="w-1.5 rounded-t bg-white/80"
+        />
+      ))}
+    </div>
+  );
+
+  return (
+    <div className="space-y-5 max-w-[1600px] mx-auto">
+      {/* Header Row */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold text-[#071F49] tracking-tight">Tableau de Bord</h1>
+          <p className="text-sm text-slate-500">Vue d'ensemble de votre activité commerciale</p>
+        </div>
+
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <div className="relative flex items-center bg-white border border-slate-200 rounded-xl px-3 py-2 shadow-xs">
+            <Calendar className="w-4 h-4 text-slate-500 mr-2 shrink-0" />
+            <select
+              value={period}
+              onChange={(e) => setPeriod(e.target.value as PeriodFilter)}
+              className="text-xs font-bold text-[#071F49] bg-transparent focus:outline-none cursor-pointer pr-2"
+              aria-label="Sélectionner la période"
+            >
+              {(Object.keys(PERIOD_LABELS) as PeriodFilter[]).map((key) => (
+                <option key={key} value={key}>
+                  {PERIOD_LABELS[key]}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      {/* 4 Gradient KPI Cards matching reference image */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div className="rounded-2xl bg-gradient-to-br from-[#0875F9] to-[#044FC1] text-white p-5 shadow-sm flex items-end justify-between">
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <TrendingUp className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-xs font-medium text-blue-100">Ventes Totales</p>
+              <p className="text-2xl font-extrabold tabular-nums mt-0.5">
+                {formatCurrency(kpis.totalRevenue, currency)}
+              </p>
+              <p className="text-xs font-semibold text-emerald-300 mt-1">↑ +12.5%</p>
+            </div>
+          </div>
+          <MiniBars />
+        </div>
+
+        <div className="rounded-2xl bg-gradient-to-br from-[#10B981] to-[#047857] text-white p-5 shadow-sm flex items-end justify-between">
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <Receipt className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-xs font-medium text-emerald-100">Transactions</p>
+              <p className="text-2xl font-extrabold tabular-nums mt-0.5">{formatNumber(kpis.txCount)}</p>
+              <p className="text-xs font-semibold text-emerald-200 mt-1">↑ +8.7%</p>
+            </div>
+          </div>
+          <MiniBars />
+        </div>
+
+        <div className="rounded-2xl bg-gradient-to-br from-[#7042DB] to-[#4E24B3] text-white p-5 shadow-sm flex items-end justify-between">
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <Package className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-xs font-medium text-purple-100">Produits Vendus</p>
+              <p className="text-2xl font-extrabold tabular-nums mt-0.5">{formatNumber(kpis.unitsSold)}</p>
+              <p className="text-xs font-semibold text-purple-200 mt-1">↑ +15.2%</p>
+            </div>
+          </div>
+          <MiniBars />
+        </div>
+
+        <div className="rounded-2xl bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white p-5 shadow-sm flex items-end justify-between">
+          <div className="flex items-start gap-3.5">
+            <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
+              <Users className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-xs font-medium text-amber-100">Clients Actifs</p>
+              <p className="text-2xl font-extrabold tabular-nums mt-0.5">{formatNumber(kpis.activeClients)}</p>
+              <p className="text-xs font-semibold text-amber-100 mt-1">↑ +11.1%</p>
+            </div>
+          </div>
+          <MiniBars />
+        </div>
+      </div>
+
+      {/* Middle Row: Sales Evolution + Top Products + Low Stock */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Évolution des Ventes */}
+        <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs flex flex-col">
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <div className="flex items-center gap-2">
+              <TrendingUp className="w-4 h-4 text-[#071F49]" />
+              <h2 className="text-base font-bold text-[#071F49]">Évolution des Ventes</h2>
+            </div>
+            <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg">
+              {(['day', 'week', 'month', 'year'] as PeriodFilter[]).map((p) => (
+                <button
+                  key={p}
+                  title={`Afficher l'évolution : ${PERIOD_LABELS[p]}`}
+                  onClick={() => setPeriod(p)}
+                  className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                    period === p ? 'bg-white text-[#0875F9] shadow-xs' : 'text-slate-500 hover:text-[#071F49]'
+                  }`}
+                >
+                  {p === 'day' ? 'Jour' : p === 'week' ? 'Sem' : p === 'month' ? 'Mois' : 'An'}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="flex-1 min-h-[210px]">
+            <ResponsiveContainer width="100%" height={210}>
+              <AreaChart data={chartData} margin={{ top: 8, right: 10, left: -12, bottom: 0 }}>
+                <defs>
+                  <linearGradient id="salesBlueGradient" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#0875F9" stopOpacity={0.22} />
+                    <stop offset="95%" stopColor="#0875F9" stopOpacity={0.01} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} />
+                <YAxis
+                  tick={{ fontSize: 11, fill: '#64748B' }}
+                  axisLine={false}
+                  tickLine={false}
+                  tickFormatter={(v) => formatCompactCurrency(Number(v), currencySymbol)}
+                />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: '#071F49',
+                    borderRadius: '10px',
+                    border: 'none',
+                    color: '#FFFFFF',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                  }}
+                  formatter={(value) => [formatCurrency(Number(value), currency), 'Ventes']}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="total"
+                  stroke="#0875F9"
+                  strokeWidth={2.5}
+                  fill="url(#salesBlueGradient)"
+                  dot={{ r: 4, fill: '#0875F9', stroke: '#FFFFFF', strokeWidth: 2 }}
+                  activeDot={{ r: 6, fill: '#0875F9', stroke: '#FFFFFF', strokeWidth: 2 }}
+                />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        {/* Produits les Plus Vendus */}
+        <div className="lg:col-span-4 bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs flex flex-col">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <Package className="w-4 h-4 text-[#071F49]" />
+              <h2 className="text-base font-bold text-[#071F49]">Produits les Plus Vendus</h2>
+            </div>
+            <button
+              onClick={() => onNavigate('reports')}
+              title="Ouvrir les rapports complets de ventes"
+              className="flex items-center gap-1 text-xs font-semibold text-[#0875F9] hover:underline"
+            >
+              <span>Voir plus</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="divide-y divide-slate-100 flex-1">
+            {topProducts.map((item, idx) => (
+              <div key={item.product.id} className="py-2.5 flex items-center gap-3">
+                <span className="w-4 text-xs font-bold text-slate-400 tabular-nums">{idx + 1}</span>
+                <ProductImage
+                  src={item.product.image_url}
+                  visualKey={item.product.visual_key}
+                  alt={item.product.name}
+                  className="w-10 h-10"
+                />
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold text-[#071F49] truncate">{item.product.name}</p>
+                    <span className="text-xs font-semibold text-slate-600 tabular-nums shrink-0">
+                      {item.qty} ventes
+                    </span>
+                  </div>
+                  <div className="mt-1.5 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-[#0875F9]"
+                      style={{ width: `${Math.max(8, item.pct)}%` }}
+                    />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Stock Faible */}
+        <div className="lg:col-span-3 bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs flex flex-col">
+          <div className="flex items-center justify-between mb-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-[#F59E0B]" />
+              <h2 className="text-base font-bold text-[#071F49]">Stock Faible</h2>
+            </div>
+            <button
+              onClick={() => onNavigate('stock')}
+              title="Consulter la gestion complète des stocks et alertes"
+              className="flex items-center gap-1 text-xs font-semibold text-[#0875F9] hover:underline"
+            >
+              <span>Voir tout</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="divide-y divide-slate-100 flex-1">
+            {lowStockProducts.length === 0 ? (
+              <div className="py-10 text-center text-xs text-slate-400">
+                Tous les niveaux de stock sont nominaux.
+              </div>
+            ) : (
+              lowStockProducts.map((p) => {
+                const isCritical = p.stock_qty <= 5;
+                const isLow = p.stock_qty > 5 && p.stock_qty <= 10;
+                return (
+                  <div key={p.id} className="py-2.5 flex items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <ProductImage
+                        src={p.image_url}
+                        visualKey={p.visual_key}
+                        alt={p.name}
+                        className="w-10 h-10"
+                      />
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#071F49] truncate">{p.name}</p>
+                        <p
+                          className={`text-[11px] font-medium tabular-nums ${
+                            isCritical ? 'text-[#EF4444]' : 'text-slate-500'
+                          }`}
+                        >
+                          Stock: {p.stock_qty} unités
+                        </p>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap shrink-0 ${
+                        isCritical
+                          ? 'bg-red-50 text-[#EF4444] border border-red-200'
+                          : isLow
+                            ? 'bg-amber-50 text-[#D97706] border border-amber-200'
+                            : 'bg-blue-50 text-[#0875F9] border border-blue-200'
+                      }`}
+                    >
+                      {isCritical ? '→ Critique' : isLow ? '→ Faible' : 'À surveiller'}
+                    </span>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Bottom Row: Left Analytics + Activity | Right Embedded Quick POS */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-stretch">
+        {/* Left Half */}
+        <div className="xl:col-span-6 flex flex-col gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Répartition des Paiements */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
+              <div className="flex items-center gap-2 mb-3">
+                <CreditCard className="w-4 h-4 text-[#071F49]" />
+                <h2 className="text-sm font-bold text-[#071F49]">Répartition des Paiements</h2>
+              </div>
+              <div className="flex items-center gap-3">
+                <div className="relative w-28 h-28 shrink-0">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <PieChart>
+                      <Pie
+                        data={paymentBreakdown.data}
+                        dataKey="value"
+                        nameKey="name"
+                        innerRadius={33}
+                        outerRadius={48}
+                        paddingAngle={2}
+                      >
+                        {paymentBreakdown.data.map((entry, idx) => (
+                          <Cell key={idx} fill={entry.color} />
+                        ))}
+                      </Pie>
+                    </PieChart>
+                  </ResponsiveContainer>
+                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                    <span className="text-xs font-extrabold text-[#071F49] tabular-nums">
+                      {formatCompactCurrency(paymentBreakdown.total, currencySymbol)}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex-1 space-y-2">
+                  {paymentBreakdown.data.map((item) => (
+                    <div key={item.name} className="flex items-center justify-between text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: item.color }}
+                        />
+                        <span className="text-slate-600 truncate">{item.name}</span>
+                      </div>
+                      <span className="font-bold text-[#071F49] tabular-nums">{item.pct}%</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* État du Système */}
+            <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
+              <h2 className="text-sm font-bold text-[#071F49] mb-3">État du Système</h2>
+              <div className="flex items-center gap-2.5 mb-3 pb-2.5 border-b border-slate-100">
+                <CheckCircle2 className={`w-6 h-6 shrink-0 ${isOnline ? 'text-[#10B981]' : 'text-[#F59E0B]'}`} />
+                <p className="text-xs font-bold text-[#071F49]">
+                  {isOnline ? 'Tout fonctionne parfaitement !' : 'Mode hors ligne actif (IndexedDB)'}
+                </p>
+              </div>
+              <div className="space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-slate-600">
+                    {isOnline ? <Wifi className="w-3.5 h-3.5 text-[#0875F9]" /> : <WifiOff className="w-3.5 h-3.5 text-amber-500" />}
+                    Connexion Internet
+                  </span>
+                  <span className={`font-bold ${isOnline ? 'text-[#10B981]' : 'text-amber-600'}`}>
+                    {isOnline ? 'Activée' : 'Hors ligne'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-slate-600">
+                    <RefreshCw className="w-3.5 h-3.5 text-[#0875F9]" />
+                    Dernière synchro
+                  </span>
+                  <span className="font-bold text-[#10B981]">{formatRelativeTime(lastSyncAt)}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1.5 text-slate-600">
+                    <HardDrive className="w-3.5 h-3.5 text-[#0875F9]" />
+                    Stockage local
+                  </span>
+                  <span className="font-bold text-[#071F49] tabular-nums">{storageMb}</span>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
+                  <span>Moteur : {syncMode === 'supabase' ? 'Supabase + Dexie' : 'Dexie Offline-First'}</span>
+                  <span>{pendingSyncCount} en file</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Activité Récente */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs flex-1">
+            <div className="flex items-center justify-between mb-3">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm font-bold text-[#071F49]">Activité Récente</h2>
+                <button
+                  onClick={() => triggerSync()}
+                  className="text-[#0875F9] hover:bg-blue-50 p-1 rounded-lg"
+                  title="Actualiser"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <button
+                onClick={() => onNavigate('sales')}
+                title="Voir l'historique détaillé des ventes"
+                className="flex items-center gap-1 text-xs font-semibold text-[#0875F9] hover:underline"
+              >
+                <span>Voir toutes les activités</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="divide-y divide-slate-100">
+              {auditLogs.slice(0, 4).map((log) => (
+                <div key={log.id} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        log.severity === 'warning' || log.severity === 'critical'
+                          ? 'bg-[#F59E0B]'
+                          : log.entity_type === 'sync'
+                            ? 'bg-[#0875F9]'
+                            : 'bg-[#10B981]'
+                      }`}
+                    />
+                    <span className="font-bold text-[#071F49] truncate">{log.action}</span>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <span className="text-slate-500 hidden sm:inline truncate max-w-[140px]">
+                      {log.details}
+                    </span>
+                    <span className="text-slate-400 tabular-nums">{formatRelativeTime(log.created_at)}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                        log.severity === 'warning' || log.severity === 'critical'
+                          ? 'bg-amber-50 text-amber-700'
+                          : log.entity_type === 'sync'
+                            ? 'bg-blue-50 text-[#0875F9]'
+                            : 'bg-emerald-50 text-[#10B981]'
+                      }`}
+                    >
+                      {log.severity === 'warning'
+                        ? 'Attention'
+                        : log.entity_type === 'sync'
+                          ? 'Terminée'
+                          : isOnline
+                            ? 'En ligne'
+                            : 'Local'}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Right Half: Embedded Point de Vente Widget matching reference image */}
+        <div className="xl:col-span-6 bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden flex flex-col">
+          {/* Dark Navy POS Header */}
+          <div className="bg-[#071F49] text-white px-4 py-3 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 shrink-0">
+              <ShoppingCart className="w-4 h-4 text-white" />
+              <span className="text-sm font-bold">Point de Vente</span>
+            </div>
+            <div className="flex items-center gap-2 flex-1 max-w-xs">
+              <div className="relative flex-1">
+                <ScanBarcode className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  placeholder="Scanner ou rechercher..."
+                  value={posSearch}
+                  onChange={(e) => setPosSearch(e.target.value)}
+                  onKeyDown={handleBarcodeEnter}
+                  className="w-full rounded-lg bg-white text-[#071F49] pl-8 pr-3 py-1.5 text-xs focus:outline-none"
+                />
+              </div>
+              <button
+                onClick={() => onNavigate('pos')}
+                className="p-1.5 rounded-lg bg-[#0875F9] hover:bg-[#0662D4] text-white transition-colors shrink-0"
+                title="Ouvrir le Point de Vente plein écran"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {!isRegisterOpen && (
+            <div className="bg-red-50 border-b border-red-200 px-4 py-2 flex items-center justify-between gap-2 text-xs text-red-800">
+              <div className="flex items-center gap-2 font-bold">
+                <Lock className="w-3.5 h-3.5 text-[#EF4444] shrink-0" />
+                <span>Caisse fermée : ventes bloquées jusqu&apos;à réouverture par code admin.</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('treasury')}
+                title="Ouvrir le module Trésorerie pour déverrouiller la caisse"
+                className="text-[11px] font-bold text-[#0875F9] hover:underline shrink-0"
+              >
+                Trésorerie →
+              </button>
+            </div>
+          )}
+
+          {/* POS Inner Workspace */}
+          <div className="flex-1 grid grid-cols-1 md:grid-cols-12 min-h-[320px]">
+            {/* Categories Strip + Product Grid */}
+            <div className="md:col-span-7 flex border-b md:border-b-0 md:border-r border-slate-200">
+              {/* Categories Column */}
+              <div className="w-28 bg-slate-50/80 border-r border-slate-200 p-2 space-y-1 shrink-0">
+                {categories.map((cat) => {
+                  const Icon = CAT_ICONS[cat.icon] || LayoutGrid;
+                  const active = selectedCategoryId === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      title={`Filtrer par catégorie : ${cat.name}`}
+                      onClick={() => {
+                        setSelectedCategoryId(cat.id);
+                        setPosSearch('');
+                      }}
+                      className={`w-full flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-[11px] font-semibold transition-colors text-left ${
+                        active
+                          ? 'bg-[#0875F9] text-white shadow-xs'
+                          : 'text-[#071F49] hover:bg-slate-200/60'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{cat.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* 3x2 Product Cards Grid */}
+              <div className="flex-1 p-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2 content-start bg-[#F8FAFD]">
+                {posProducts.map((prod) => (
+                  <button
+                    key={prod.id}
+                    disabled={!isRegisterOpen || prod.stock_qty <= 0}
+                    title={
+                      !isRegisterOpen
+                        ? 'Caisse fermée : ventes bloquées'
+                        : `Ajouter ${prod.name} au panier rapide`
+                    }
+                    onClick={() => addToCart(prod)}
+                    className={`bg-white rounded-xl border border-slate-200/80 p-2 flex flex-col items-center text-center transition-all group ${
+                      !isRegisterOpen || prod.stock_qty <= 0
+                        ? 'opacity-55 cursor-not-allowed'
+                        : 'hover:border-[#0875F9] hover:shadow-sm'
+                    }`}
+                  >
+                    <ProductImage
+                      src={prod.image_url}
+                      visualKey={prod.visual_key}
+                      alt={prod.name}
+                      className="w-16 h-16 mb-1.5"
+                    />
+                    <p className="text-[11px] font-bold text-[#071F49] leading-tight line-clamp-2 group-hover:text-[#0875F9]">
+                      {prod.name}
+                    </p>
+                    <p className="text-xs font-extrabold text-[#071F49] tabular-nums mt-1">
+                      {formatCurrency(prod.sale_price, currency)}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Cart & Actions Panel */}
+            <div className="md:col-span-5 flex flex-col justify-between p-3 bg-white">
+              <div className="pb-2 mb-1.5 border-b border-slate-100">
+                <select
+                  value={selectedCustomerId}
+                  onChange={(e) => setSelectedCustomerId(e.target.value)}
+                  aria-label="Sélectionner un client pour la caisse rapide"
+                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-[#071F49] focus:outline-none focus:ring-2 focus:ring-[#0875F9]"
+                >
+                  <option value="">Client comptoir (anonyme)</option>
+                  {customers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.full_name} {c.credit_authorized ? '★ Crédit' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="flex-1 overflow-y-auto max-h-[160px]">
+                <div className="grid grid-cols-12 text-[10px] font-bold text-slate-400 pb-1.5 border-b border-slate-100">
+                  <span className="col-span-6">Produit</span>
+                  <span className="col-span-3 text-center">Qté</span>
+                  <span className="col-span-3 text-right">Total</span>
+                </div>
+                {cart.length === 0 ? (
+                  <div className="py-10 text-center text-xs text-slate-400">
+                    Cliquez sur un produit pour l'ajouter au panier
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {cart.map((item) => (
+                      <div key={item.product.id} className="py-1.5 grid grid-cols-12 items-center gap-1 text-[11px]">
+                        <span className="col-span-6 font-semibold text-[#071F49] truncate">
+                          {item.product.name}
+                        </span>
+                        <div className="col-span-3 flex items-center justify-center gap-1">
+                          <button
+                            onClick={() => updateCartQty(item.product.id, -1)}
+                            title={`Diminuer la quantité de ${item.product.name}`}
+                            className="w-4 h-4 rounded bg-slate-100 hover:bg-slate-200 flex items-center justify-center"
+                          >
+                            <Minus className="w-2.5 h-2.5" />
+                          </button>
+                          <span className="font-bold tabular-nums">{item.quantity}</span>
+                          <button
+                            onClick={() => updateCartQty(item.product.id, 1)}
+                            title={`Augmenter la quantité de ${item.product.name}`}
+                            className="w-4 h-4 rounded bg-slate-100 hover:bg-slate-200 flex items-center justify-center"
+                          >
+                            <Plus className="w-2.5 h-2.5" />
+                          </button>
+                        </div>
+                        <span className="col-span-3 text-right font-bold tabular-nums text-[#071F49]">
+                          {formatCurrency(item.product.sale_price * item.quantity, currency)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="pt-2 border-t border-slate-100 space-y-2">
+                <div className="space-y-0.5 text-xs">
+                  <div className="flex justify-between text-slate-500">
+                    <span>Sous-total</span>
+                    <span className="font-semibold text-[#071F49] tabular-nums">
+                      {formatCurrency(cartSubtotal, currency)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-500">
+                    <span>TVA ({taxRate}%)</span>
+                    <span className="font-semibold text-[#071F49] tabular-nums">
+                      {formatCurrency(cartTax, currency)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-[#0875F9] text-white px-3.5 py-2 flex items-center justify-between">
+                  <span className="text-xs font-bold">Total</span>
+                  <span className="text-base font-extrabold tabular-nums">
+                    {formatCurrency(cartTotal, currency)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    onClick={() => setConfirmClearCart(true)}
+                    disabled={cart.length === 0}
+                    title="Vider le panier rapide"
+                    className="flex items-center justify-center gap-1 rounded-xl bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-[#071F49] py-2 text-[11px] font-bold transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Annuler
+                  </button>
+                  <button
+                    onClick={handleSuspendCart}
+                    disabled={cart.length === 0}
+                    title="Mettre le panier en attente"
+                    className="flex items-center justify-center gap-1 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] disabled:opacity-50 text-white py-2 text-[11px] font-bold transition-colors"
+                  >
+                    <PauseCircle className="w-3.5 h-3.5" />
+                    Suspendre
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (!isRegisterOpen) {
+                        showToast(
+                          'Caisse fermée',
+                          'La caisse doit être ouverte par un administrateur pour encaisser.',
+                          'error'
+                        );
+                        return;
+                      }
+                      setPaymentModalOpen(true);
+                    }}
+                    disabled={cart.length === 0 || !isRegisterOpen}
+                    title={
+                      !isRegisterOpen
+                        ? 'Encaissement impossible : la caisse est fermée'
+                        : 'Encaisser et générer le ticket'
+                    }
+                    className="flex items-center justify-center gap-1 rounded-xl bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-white py-2 text-[11px] font-bold transition-colors"
+                  >
+                    <CreditCard className="w-3.5 h-3.5" />
+                    Paiement
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Payment & Thermal Receipt Modals */}
+      <PaymentModal
+        isOpen={paymentModalOpen}
+        onClose={() => setPaymentModalOpen(false)}
+        total={cartTotal}
+        currency={currency}
+        allowPartial={settings?.allow_partial_payments ?? true}
+        customerId={selectedCustomer?.id}
+        customerName={selectedCustomer?.full_name}
+        creditAuthorized={Boolean(selectedCustomer?.credit_authorized)}
+        onConfirm={handleCheckoutConfirm}
+      />
+
+      <ConfirmModal
+        isOpen={confirmClearCart}
+        onClose={() => setConfirmClearCart(false)}
+        onConfirm={() => {
+          setCart([]);
+          setConfirmClearCart(false);
+        }}
+        severity="warning"
+        title="Vider le panier"
+        message="Voulez-vous vraiment annuler les articles saisis dans la caisse rapide ?"
+        detail={`${cart.length} article(s) · Total : ${formatCurrency(cartTotal, currency)}`}
+        confirmLabel="Vider le panier"
+      />
+    </div>
+  );
+};
