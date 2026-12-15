@@ -96,6 +96,18 @@ const NAV_ITEMS: {
   { id: 'settings', label: 'Paramètres', icon: Settings },
 ];
 
+const MOBILE_BOTTOM_NAV: {
+  id: AppModuleId;
+  label: string;
+  icon: React.FC<{ className?: string }>;
+  requiredPerm?: PermissionCode;
+}[] = [
+  { id: 'dashboard', label: 'Accueil', icon: Home },
+  { id: 'pos', label: 'Caisse', icon: ShoppingCart, requiredPerm: 'pos.sell' },
+  { id: 'sales', label: 'Ventes', icon: BarChart3, requiredPerm: 'sales.view' },
+  { id: 'products', label: 'Produits', icon: Package, requiredPerm: 'products.view' },
+];
+
 export const MainLayout: React.FC<MainLayoutProps> = ({
   activeModule,
   onNavigate,
@@ -230,6 +242,9 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
         currency: parsed.data.currency,
         tax_rate: parsed.data.tax_rate,
         ownerUserId: user.id,
+        ownerName: user.full_name,
+        requireApproval: !isPlatformOwner,
+        blankWorkspace: !isPlatformOwner,
       });
       setCreateTenantOpen(false);
       setNewCompany({
@@ -241,7 +256,13 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
         currency: DEFAULT_CURRENCY,
         tax_rate: '10',
       });
-      showToast('Entreprise créée', `${created.name} est prête et isolée.`, 'success');
+      showToast(
+        isPlatformOwner ? 'Entreprise créée' : 'Demande envoyée',
+        isPlatformOwner
+          ? `${created.name} est prête et isolée.`
+          : `${created.name} (espace vierge) est en attente de vérification et d'approbation par le Super Admin.`,
+        'success'
+      );
     } catch (err) {
       setCompanyError(err instanceof Error ? err.message : 'Erreur lors de la création de l’entreprise');
     }
@@ -292,42 +313,48 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
           label: `Essai · ${trialStatus.daysRemaining}j`,
           fullLabel: `Essai gratuit (${trialStatus.daysRemaining} jour(s) restant(s))`,
           Icon: Clock,
-          badgeClass: 'bg-[#38BDF8]/15 text-[#38BDF8] border-[#38BDF8]/30 hover:bg-[#38BDF8]/25',
+          badgeClass: 'bg-[#0875F9]/10 text-[#0875F9] border-[#0875F9]/25 hover:bg-[#0875F9]/15',
         }
       : rawPlanCode === 'premium' || rawPlanCode === 'enterprise'
         ? {
             label: rawPlanCode === 'enterprise' ? 'Enterprise' : 'Premium',
             fullLabel: `Plan actif : ${rawPlanCode === 'enterprise' ? 'Enterprise' : 'Premium'}`,
             Icon: Crown,
-            badgeClass: 'bg-amber-400/15 text-[#FBBF24] border-amber-400/30 hover:bg-amber-400/25',
+            badgeClass: 'bg-amber-500/10 text-amber-700 border-amber-500/30 hover:bg-amber-500/20',
           }
         : rawPlanCode === 'business' || rawPlanCode === 'pro'
           ? {
               label: rawPlanCode === 'pro' ? 'Pro' : 'Business',
               fullLabel: `Plan actif : ${rawPlanCode === 'pro' ? 'Pro' : 'Business'}`,
               Icon: Briefcase,
-              badgeClass: 'bg-[#0875F9]/25 text-[#38BDF8] border-[#38BDF8]/35 hover:bg-[#0875F9]/40',
+              badgeClass: 'bg-[#0875F9]/10 text-[#0875F9] border-[#0875F9]/30 hover:bg-[#0875F9]/20',
             }
           : {
               label: 'Starter',
               fullLabel: 'Plan actif : Starter',
               Icon: Rocket,
-              badgeClass: 'bg-emerald-400/15 text-emerald-300 border-emerald-400/30 hover:bg-emerald-400/25',
+              badgeClass: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30 hover:bg-emerald-500/20',
             };
     const PlanIcon = planMeta.Icon;
 
     return (
-      <div className="flex flex-col h-full bg-[#071F49] text-white select-none">
+      <div
+        className={`flex flex-col h-full text-[#071F49] select-none ${
+          isMobile
+            ? 'bg-white/95 backdrop-blur-xl border-r border-slate-200/80 shadow-2xl'
+            : 'bg-transparent border-r border-slate-200/80'
+        }`}
+      >
         {/* Brand Header with Company Logo & Collapse Toggle */}
         <div
-          className={`py-4 flex items-center border-b border-white/10 shrink-0 ${
+          className={`py-4 flex items-center border-b border-slate-200/80 shrink-0 ${
             collapsed ? 'px-2 flex-col gap-2.5' : 'px-4 justify-between gap-2'
           }`}
         >
           <div className={`flex items-center gap-2.5 min-w-0 ${collapsed ? 'justify-center' : ''}`}>
             {activeTenant?.logo_url ? (
               <div
-                className="w-10 h-10 rounded-xl bg-white p-1 flex items-center justify-center shrink-0 overflow-hidden shadow-xs"
+                className="w-10 h-10 rounded-xl bg-white p-1 flex items-center justify-center shrink-0 overflow-hidden shadow-xs border border-slate-200/70"
                 title={activeTenant.name}
               >
                 <img
@@ -337,16 +364,16 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 />
               </div>
             ) : (
-              <div className="w-10 h-10 rounded-xl bg-[#0875F9]/20 border border-[#0875F9]/40 flex items-center justify-center shrink-0">
-                <ShoppingCart className="w-5 h-5 text-white" />
+              <div className="w-10 h-10 rounded-xl bg-[#0875F9]/10 border border-[#0875F9]/25 flex items-center justify-center shrink-0">
+                <ShoppingCart className="w-5 h-5 text-[#0875F9]" />
               </div>
             )}
             {!collapsed && (
               <div className="min-w-0">
-                <div className="text-base font-extrabold tracking-tight leading-tight truncate">
+                <div className="text-base font-extrabold tracking-tight leading-tight truncate text-[#071F49]">
                   {activeTenant?.name || 'POS_TECH'}
                 </div>
-                <div className="text-[10px] text-blue-200/80 mt-0.5 whitespace-nowrap">
+                <div className="text-[10px] text-slate-500 mt-0.5 whitespace-nowrap">
                   POS_TECH · SaaS ERP
                 </div>
               </div>
@@ -359,7 +386,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
               onClick={toggleSidebarCollapsed}
               title={collapsed ? 'Déplier le menu' : 'Réduire le menu'}
               aria-label={collapsed ? 'Déplier le menu' : 'Réduire le menu'}
-              className="p-1.5 rounded-lg bg-white/8 hover:bg-white/15 text-blue-100 hover:text-white transition-colors shrink-0"
+              className="p-1.5 rounded-lg bg-white/75 hover:bg-white border border-slate-200/80 text-[#071F49] hover:text-[#0875F9] transition-colors shrink-0"
             >
               {collapsed ? (
                 <PanelLeftOpen className="w-4 h-4" />
@@ -370,7 +397,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
           )}
         </div>
 
-        {/* Navigation with visible dark-mode scrollbar */}
+        {/* Navigation with subtle scrollbar on transparent background */}
         <nav className="sidebar-scrollbar flex-1 min-h-0 px-2.5 py-2.5 space-y-1 overflow-y-auto">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
@@ -392,10 +419,10 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                   collapsed ? 'justify-center px-2 py-2.5' : 'gap-3 px-3.5 py-2.5 text-left'
                 } ${
                   active
-                    ? 'bg-[#0875F9] text-white shadow-md shadow-blue-950/40 font-semibold'
+                    ? 'bg-[#0875F9] text-white shadow-md shadow-blue-500/20 font-semibold'
                     : allowed
-                      ? 'text-blue-100/85 hover:bg-white/8 hover:text-white'
-                      : 'text-blue-300/40 cursor-not-allowed'
+                      ? 'text-[#071F49]/85 hover:bg-white/80 hover:text-[#0875F9]'
+                      : 'text-slate-400/70 cursor-not-allowed'
                 }`}
               >
                 <Icon className="w-[18px] h-[18px] shrink-0" />
@@ -407,7 +434,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
         {/* Ultra-compact Footer: Active Plan Icon + Strict Super Admin Icon */}
         <div
-          className={`shrink-0 border-t border-white/10 ${
+          className={`shrink-0 border-t border-slate-200/80 ${
             collapsed ? 'p-2 flex flex-col items-center gap-2' : 'px-3 py-2.5 flex items-center justify-between gap-2'
           }`}
         >
@@ -438,7 +465,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
               }}
               title="Console Super Admin (/super-admin)"
               aria-label="Console Super Admin"
-              className={`rounded-xl bg-amber-400/15 border border-amber-400/35 text-[#FBBF24] hover:bg-[#FBBF24] hover:text-[#071F49] transition-colors flex items-center justify-center shrink-0 ${
+              className={`rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700 hover:bg-amber-500 hover:text-white transition-colors flex items-center justify-center shrink-0 ${
                 collapsed ? 'w-10 h-9' : 'w-9 h-9'
               }`}
             >
@@ -451,10 +478,10 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex bg-[#F3F6FB] text-[#071F49]">
-      {/* Desktop Sidebar */}
+    <div className="min-h-screen flex bg-[#F3F6FB] text-[#071F49] overflow-x-clip">
+      {/* Desktop Transparent Sidebar */}
       <aside
-        className={`hidden lg:block shrink-0 sticky top-0 h-screen z-30 transition-all duration-200 ${
+        className={`hidden lg:block shrink-0 sticky top-0 h-screen z-30 bg-transparent transition-all duration-200 ${
           sidebarCollapsed ? 'w-[76px]' : 'w-[240px]'
         }`}
       >
@@ -464,12 +491,12 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div className="fixed inset-0 bg-black/50" onClick={() => setMobileMenuOpen(false)} />
-          <div className="relative w-64 max-w-[80vw] h-full z-10">
+          <div className="fixed inset-0 bg-black/40 backdrop-blur-[1px]" onClick={() => setMobileMenuOpen(false)} />
+          <div className="relative w-72 max-w-[82vw] h-full z-10">
             <button
               onClick={() => setMobileMenuOpen(false)}
               title="Fermer le menu de navigation"
-              className="absolute top-4 right-3 p-1.5 rounded-lg text-white/80 hover:bg-white/10"
+              className="absolute top-4 right-3 z-20 p-1.5 rounded-lg text-[#071F49] hover:bg-slate-200/70"
               aria-label="Fermer le menu"
             >
               <X className="w-5 h-5" />
@@ -482,7 +509,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="sticky top-0 z-20 h-16 bg-white border-b border-slate-200/80 px-4 lg:px-6 flex items-center justify-between gap-2.5">
+        <header className="sticky top-0 z-20 h-16 bg-white border-b border-slate-200/80 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-2.5">
           <div className="flex items-center gap-2 sm:gap-2.5 flex-1 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
@@ -494,7 +521,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
             </button>
 
             {/* Tenant Selector */}
-            <div className="relative min-w-0 shrink">
+            <div className="relative min-w-0 flex-initial max-w-[155px] sm:max-w-[195px] 2xl:max-w-[225px]">
               <button
                 onClick={() => {
                   setTenantMenuOpen((v) => !v);
@@ -502,25 +529,27 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                   setProfileMenuOpen(false);
                 }}
                 title="Changer d'entreprise ou en créer une nouvelle"
-                className="flex items-center gap-2 bg-slate-50 hover:bg-slate-100 border border-slate-200/90 rounded-xl px-3 py-2 text-sm font-semibold text-[#071F49] transition-colors max-w-[165px] xl:max-w-[220px]"
+                className="w-full min-w-0 flex items-center justify-between gap-1.5 sm:gap-2 bg-slate-50 hover:bg-slate-100 border border-slate-200/90 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold text-[#071F49] transition-colors"
               >
-                <span className="w-6 h-6 rounded-lg bg-[#0875F9]/10 text-[#0875F9] flex items-center justify-center shrink-0 overflow-hidden">
-                  {activeTenant?.logo_url ? (
-                    <img
-                      src={activeTenant.logo_url}
-                      alt={activeTenant.name}
-                      className="w-full h-full object-contain"
-                    />
-                  ) : (
-                    <Store className="w-3.5 h-3.5" />
-                  )}
+                <span className="flex items-center gap-2 min-w-0 flex-1">
+                  <span className="w-6 h-6 rounded-lg bg-[#0875F9]/10 text-[#0875F9] flex items-center justify-center shrink-0 overflow-hidden">
+                    {activeTenant?.logo_url ? (
+                      <img
+                        src={activeTenant.logo_url}
+                        alt={activeTenant.name}
+                        className="w-full h-full object-contain"
+                      />
+                    ) : (
+                      <Store className="w-3.5 h-3.5" />
+                    )}
+                  </span>
+                  <span className="truncate text-left">{activeTenant?.name || 'Entreprise'}</span>
                 </span>
-                <span className="truncate">{activeTenant?.name || 'Entreprise'}</span>
                 <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
               </button>
 
               {tenantMenuOpen && (
-                <div className="absolute left-0 mt-2 w-72 bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-40">
+                <div className="absolute left-0 mt-2 w-[min(18rem,calc(100vw-1.5rem))] bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-40">
                   <div className="px-3.5 py-1.5 text-[11px] font-semibold text-slate-400">
                     Entreprises (Isolation Multi-Tenant)
                   </div>
@@ -581,7 +610,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
             {/* Active Store / Succursale Selector */}
             {stores.length > 0 && (
-              <div className="hidden md:flex items-center gap-1.5 bg-slate-50 border border-slate-200/90 rounded-xl px-2.5 py-1.5 shrink-0">
+              <div className="hidden md:flex items-center gap-1.5 bg-slate-50 border border-slate-200/90 rounded-xl px-2.5 py-2 min-w-0 max-w-[140px] xl:max-w-[180px] shrink-0">
                 <Store className="w-3.5 h-3.5 text-[#0875F9] shrink-0" />
                 <select
                   value={activeStoreId}
@@ -593,7 +622,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                     }
                   }}
                   title="Sélectionner le magasin ou point de vente actif"
-                  className="bg-transparent text-xs font-bold text-[#071F49] focus:outline-none max-w-[125px] xl:max-w-[165px]"
+                  className="bg-transparent text-xs font-bold text-[#071F49] focus:outline-none w-full min-w-0 truncate"
                 >
                   {stores.map((st) => (
                     <option key={st.id} value={st.id}>
@@ -618,7 +647,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 );
               }}
               title="Cliquer pour tester le mode hors ligne / en ligne"
-              className={`hidden sm:flex items-center gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+              className={`hidden sm:flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                 isOnline
                   ? 'bg-emerald-50/70 border-emerald-200 text-emerald-700 hover:bg-emerald-100/70'
                   : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
@@ -626,19 +655,19 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
             >
               {isOnline ? (
                 <>
-                  <span className="w-2 h-2 rounded-full bg-[#10B981]" />
-                  <span>En ligne</span>
+                  <span className="w-2 h-2 rounded-full bg-[#10B981] shrink-0" />
+                  <span className="hidden xl:inline">En ligne</span>
                 </>
               ) : (
                 <>
-                  <WifiOff className="w-3.5 h-3.5 text-amber-600" />
-                  <span>Hors ligne ({pendingSyncCount})</span>
+                  <WifiOff className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                  <span className="hidden xl:inline">Hors ligne ({pendingSyncCount})</span>
                 </>
               )}
             </button>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {/* Sync Status Button */}
             <button
               onClick={handleManualSync}
@@ -676,10 +705,10 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 type="button"
                 onClick={() => lockTerminal()}
                 title="Verrouiller le poste ou changer de caissier par PIN sans perdre votre panier"
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-blue-50 border border-slate-200 text-xs font-bold text-[#071F49] transition-colors whitespace-nowrap"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-blue-50 border border-slate-200 text-xs font-bold text-[#071F49] transition-colors whitespace-nowrap shrink-0"
               >
                 <Lock className="w-3.5 h-3.5 text-[#0875F9]" />
-                <span className="hidden xl:inline">Verrouiller / Caissier</span>
+                <span className="hidden 2xl:inline">Verrouiller / Caissier</span>
               </button>
             )}
 
@@ -706,7 +735,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
               </button>
 
               {notifMenuOpen && (
-                <div className="absolute right-0 mt-2 w-80 bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden z-40">
+                <div className="absolute right-0 mt-2 w-[min(20rem,calc(100vw-1.5rem))] bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden z-40">
                   <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2">
                     <span className="text-sm font-bold text-[#071F49]">Notifications</span>
                     <div className="flex items-center gap-2">
@@ -804,7 +833,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
               </button>
 
               {profileMenuOpen && (
-                <div className="absolute right-0 mt-2 w-64 bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-40">
+                <div className="absolute right-0 mt-2 w-[min(16rem,calc(100vw-1.5rem))] bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-40">
                   <div className="px-4 py-2.5 border-b border-slate-100">
                     <p className="text-xs font-bold text-[#071F49]">{user?.full_name}</p>
                     <p className="text-[11px] text-slate-500 truncate">{user?.email}</p>
@@ -900,7 +929,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
         )}
 
         {/* Page Viewport or Locked Expired Trial Screen */}
-        <main className="flex-1 p-4 lg:p-6 overflow-x-hidden">
+        <main className="flex-1 p-3 sm:p-4 lg:p-6 pb-24 lg:pb-6 overflow-x-hidden">
           {trialStatus.isExpired && !isPlatformOwner ? (
             <div className="max-w-xl mx-auto my-10 bg-white rounded-3xl border border-slate-200 p-8 text-center shadow-sm space-y-5">
               <div className="w-14 h-14 rounded-2xl bg-red-50 text-[#EF4444] flex items-center justify-center mx-auto">
@@ -953,6 +982,49 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
           )}
         </main>
       </div>
+
+      {/* Mobile Bottom Navigation Bar (4 core icons) */}
+      <nav
+        aria-label="Navigation mobile rapide"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-4px_20px_rgba(7,31,73,0.06)]"
+      >
+        <div className="grid grid-cols-4 h-16 px-1">
+          {MOBILE_BOTTOM_NAV.map((item) => {
+            const Icon = item.icon;
+            const active = activeModule === item.id;
+            const allowed = !item.requiredPerm || hasPermission(item.requiredPerm);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                title={`Ouvrir ${item.label}`}
+                onClick={() => {
+                  if (!allowed) {
+                    showToast(
+                      'Accès restreint',
+                      `Votre rôle (${activeRole?.name}) ne permet pas d'accéder à ${item.label}.`,
+                      'warning'
+                    );
+                    return;
+                  }
+                  onNavigate(item.id);
+                  setMobileMenuOpen(false);
+                }}
+                className={`flex flex-col items-center justify-center gap-1 rounded-xl mx-1 my-1 transition-colors ${
+                  active
+                    ? 'bg-[#0875F9]/10 text-[#0875F9] font-bold'
+                    : allowed
+                      ? 'text-slate-500 hover:text-[#071F49]'
+                      : 'text-slate-300 cursor-not-allowed'
+                }`}
+              >
+                <Icon className="w-5 h-5 shrink-0" />
+                <span className="text-[11px] leading-none truncate max-w-full px-1">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       {/* Create New Tenant Modal */}
       <Modal

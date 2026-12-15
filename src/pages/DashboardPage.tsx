@@ -26,6 +26,18 @@ import {
   Monitor,
   LayoutGrid,
   Lock,
+  Search,
+  Truck,
+  ShoppingBag,
+  Smartphone,
+  Wallet,
+  RotateCcw,
+  Settings,
+  PieChart as PieChartIcon,
+  UserCog,
+  BadgePercent,
+  FileSearch,
+  X,
 } from 'lucide-react';
 import {
   AreaChart,
@@ -46,6 +58,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useDrafts } from '../contexts/DraftContext';
 import { ProductImage } from '../components/common/ProductImage';
+import { Modal } from '../components/common/Modal';
 import { ConfirmModal } from '../components/common/ConfirmModal';
 import { PaymentModal } from '../components/pos/PaymentModal';
 import { completeSale, type CheckoutPaymentLine } from '../services/posService';
@@ -60,6 +73,7 @@ import {
 import type {
   AppModuleId,
   CartItem,
+  PermissionCode,
   Product,
   SinglePaymentMethod,
 } from '../types/database';
@@ -96,12 +110,14 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     triggerSync,
     syncMode,
   } = useTenant();
-  const { user } = useAuth();
+  const { user, activeRole, hasPermission } = useAuth();
   const { showToast } = useToast();
   const { openSaleReceipt } = useDrafts();
 
   const [period, setPeriod] = useState<PeriodFilter>('week');
   const [storageMb, setStorageMb] = useState<string>('12.5 MB');
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [globalSearchQuery, setGlobalSearchQuery] = useState('');
 
   // Embedded POS state
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
@@ -110,6 +126,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [confirmClearCart, setConfirmClearCart] = useState(false);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setGlobalSearchOpen(true);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   useEffect(() => {
     if (navigator.storage && navigator.storage.estimate) {
@@ -155,6 +182,19 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     () => db.cashRegisters.where('tenant_id').equals(activeTenantId).toArray(),
     [activeTenantId]
   );
+  const extraSearchData = useLiveQuery(async () => {
+    if (!globalSearchOpen) return null;
+    const [suppliers, purchases, mobileMoney, quotes, returns, expenses, promotions] = await Promise.all([
+      db.suppliers.where('tenant_id').equals(activeTenantId).toArray(),
+      db.purchases.where('tenant_id').equals(activeTenantId).toArray(),
+      db.mobileMoneyTransactions.where('tenant_id').equals(activeTenantId).toArray(),
+      db.quotes.where('tenant_id').equals(activeTenantId).toArray(),
+      db.saleReturns.where('tenant_id').equals(activeTenantId).toArray(),
+      db.expenses.where('tenant_id').equals(activeTenantId).toArray(),
+      db.promotions.where('tenant_id').equals(activeTenantId).toArray(),
+    ]);
+    return { suppliers, purchases, mobileMoney, quotes, returns, expenses, promotions };
+  }, [activeTenantId, globalSearchOpen]);
 
   const isRegisterOpen =
     cashRegisters === undefined ? true : cashRegisters.some((r) => r.status === 'open');
@@ -442,6 +482,116 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     </div>
   );
 
+  const SYSTEM_MODULES: {
+    id: AppModuleId;
+    label: string;
+    keywords: string;
+    icon: React.FC<{ className?: string }>;
+    requiredPerm?: PermissionCode;
+  }[] = [
+    { id: 'pos', label: 'Point de Vente (Caisse)', keywords: 'caisse vendre ticket panier pos', icon: ShoppingCart, requiredPerm: 'pos.sell' },
+    { id: 'sales', label: 'Ventes & Factures', keywords: 'ventes factures recus paiements', icon: Receipt, requiredPerm: 'sales.view' },
+    { id: 'returns', label: 'Retours & Échanges', keywords: 'retours remboursement echange', icon: RotateCcw, requiredPerm: 'sales.refund' },
+    { id: 'products', label: 'Produits & Catalogue', keywords: 'produits articles sku code barre prix', icon: Package, requiredPerm: 'products.view' },
+    { id: 'categories', label: 'Catégories', keywords: 'categories rayons familles', icon: LayoutGrid, requiredPerm: 'products.view' },
+    { id: 'stock', label: 'Stock & Inventaire', keywords: 'stock inventaire lots fefo transfert', icon: HardDrive, requiredPerm: 'products.view' },
+    { id: 'promotions', label: 'Promotions & Tarifs', keywords: 'promotions remises rabais tarifs', icon: BadgePercent, requiredPerm: 'promotions.manage' },
+    { id: 'customers', label: 'Clients & Fidélité', keywords: 'clients credit dette fidelite points', icon: Users },
+    { id: 'suppliers', label: 'Fournisseurs', keywords: 'fournisseurs contacts dettes', icon: Truck },
+    { id: 'purchases', label: 'Achats & Approvisionnements', keywords: 'achats commandes reception', icon: ShoppingBag },
+    { id: 'treasury', label: 'Trésorerie & Dépenses', keywords: 'tresorerie caisse depenses sessions', icon: Wallet },
+    { id: 'mobile_money', label: 'MonCash / NatCash', keywords: 'moncash natcash mobile money depot retrait transfert', icon: Smartphone },
+    { id: 'reports', label: 'Rapports & Exportations', keywords: 'rapports pdf excel tva marges', icon: PieChartIcon },
+    { id: 'users', label: 'Utilisateurs & Rôles', keywords: 'utilisateurs equipe pin roles caissier', icon: UserCog },
+    { id: 'audit', label: "Journal d'Audit", keywords: 'audit logs historique securite', icon: FileSearch, requiredPerm: 'audit.view' },
+    { id: 'settings', label: 'Paramètres Entreprise', keywords: 'parametres devise tva recu logo supabase', icon: Settings },
+  ];
+
+  const navigateFromSearch = (mod: AppModuleId, requiredPerm?: PermissionCode) => {
+    if (requiredPerm && !hasPermission(requiredPerm)) {
+      showToast(
+        'Accès restreint',
+        `Votre rôle (${activeRole?.name || 'Utilisateur'}) ne permet pas d'accéder à ce module.`,
+        'warning'
+      );
+      return;
+    }
+    setGlobalSearchOpen(false);
+    setGlobalSearchQuery('');
+    onNavigate(mod);
+  };
+
+  const globalSearchResults = useMemo(() => {
+    const q = globalSearchQuery.trim().toLowerCase();
+    if (!q) return null;
+
+    const matchText = (...fields: (string | number | undefined | null)[]) =>
+      fields.some((f) => f !== undefined && f !== null && String(f).toLowerCase().includes(q));
+
+    const modules = SYSTEM_MODULES.filter((m) => matchText(m.label, m.keywords)).slice(0, 6);
+    const matchedProducts = products
+      .filter((p) => matchText(p.name, p.sku, p.barcode, p.description))
+      .slice(0, 6);
+    const matchedCategories = categories.filter((c) => matchText(c.name)).slice(0, 4);
+    const matchedSales = sales
+      .filter((s) => matchText(s.sale_number, s.customer_name, s.cashier_name, s.notes, s.status))
+      .slice(0, 6);
+    const matchedCustomers = customers
+      .filter((c) => matchText(c.full_name, c.phone, c.email, c.address))
+      .slice(0, 6);
+    const matchedSuppliers = (extraSearchData?.suppliers || [])
+      .filter((s) => matchText(s.name, s.contact_name, s.phone, s.email, s.address))
+      .slice(0, 5);
+    const matchedPurchases = (extraSearchData?.purchases || [])
+      .filter((p) => matchText(p.purchase_number, p.supplier_name, p.status, p.notes))
+      .slice(0, 5);
+    const matchedMobileMoney = (extraSearchData?.mobileMoney || [])
+      .filter((m) => matchText(m.reference, m.provider, m.tx_type, m.phone_number, m.cashier_name, m.notes))
+      .slice(0, 5);
+    const matchedQuotes = (extraSearchData?.quotes || [])
+      .filter((qt) => matchText(qt.quote_number, qt.customer_name, qt.notes, qt.status))
+      .slice(0, 4);
+    const matchedReturns = (extraSearchData?.returns || [])
+      .filter((r) => matchText(r.return_number, r.sale_number, r.reason, r.customer_name))
+      .slice(0, 4);
+    const matchedExpenses = (extraSearchData?.expenses || [])
+      .filter((ex) => matchText(ex.description, ex.category, ex.user_name))
+      .slice(0, 4);
+    const matchedPromotions = (extraSearchData?.promotions || [])
+      .filter((pr) => matchText(pr.name, pr.promo_type, pr.description))
+      .slice(0, 4);
+
+    const total =
+      modules.length +
+      matchedProducts.length +
+      matchedCategories.length +
+      matchedSales.length +
+      matchedCustomers.length +
+      matchedSuppliers.length +
+      matchedPurchases.length +
+      matchedMobileMoney.length +
+      matchedQuotes.length +
+      matchedReturns.length +
+      matchedExpenses.length +
+      matchedPromotions.length;
+
+    return {
+      total,
+      modules,
+      products: matchedProducts,
+      categories: matchedCategories,
+      sales: matchedSales,
+      customers: matchedCustomers,
+      suppliers: matchedSuppliers,
+      purchases: matchedPurchases,
+      mobileMoney: matchedMobileMoney,
+      quotes: matchedQuotes,
+      returns: matchedReturns,
+      expenses: matchedExpenses,
+      promotions: matchedPromotions,
+    };
+  }, [globalSearchQuery, products, categories, sales, customers, extraSearchData]);
+
   return (
     <div className="space-y-5 max-w-[1600px] mx-auto">
       {/* Header Row */}
@@ -451,7 +601,20 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           <p className="text-sm text-slate-500">Vue d'ensemble de votre activité commerciale</p>
         </div>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => setGlobalSearchOpen(true)}
+            title="Rechercher n'importe quel élément dans le système (Ctrl+K)"
+            className="flex items-center gap-2 bg-white hover:bg-blue-50/60 border border-slate-200 hover:border-[#0875F9]/50 rounded-xl px-3.5 py-2 text-xs font-bold text-[#071F49] shadow-xs transition-colors"
+          >
+            <Search className="w-4 h-4 text-[#0875F9] shrink-0" />
+            <span>Rechercher dans le système...</span>
+            <kbd className="hidden md:inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-mono text-slate-500">
+              Ctrl K
+            </kbd>
+          </button>
+
           <div className="relative flex items-center bg-white border border-slate-200 rounded-xl px-3 py-2 shadow-xs">
             <Calendar className="w-4 h-4 text-slate-500 mr-2 shrink-0" />
             <select
@@ -1137,6 +1300,360 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
         detail={`${cart.length} article(s) · Total : ${formatCurrency(cartTotal, currency)}`}
         confirmLabel="Vider le panier"
       />
+
+      {/* Global System Search Modal */}
+      <Modal
+        isOpen={globalSearchOpen}
+        onClose={() => setGlobalSearchOpen(false)}
+        title="Recherche Globale dans le Système"
+        subtitle="Recherchez instantanément produits, ventes, clients, fournisseurs, achats, MonCash/NatCash, devis ou modules."
+        size="lg"
+      >
+        <div className="space-y-4">
+          <div className="relative">
+            <Search className="w-4 h-4 text-[#0875F9] absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              autoFocus
+              value={globalSearchQuery}
+              onChange={(e) => setGlobalSearchQuery(e.target.value)}
+              placeholder="Tapez un nom de produit, code-barres, n° de ticket, client, fournisseur, référence MonCash, module..."
+              className="w-full rounded-xl border border-slate-300 bg-slate-50/70 focus:bg-white pl-10 pr-9 py-2.5 text-sm text-[#071F49] focus:outline-none focus:ring-2 focus:ring-[#0875F9]"
+            />
+            {globalSearchQuery && (
+              <button
+                type="button"
+                onClick={() => setGlobalSearchQuery('')}
+                title="Effacer la recherche"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-[#071F49]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          {!globalSearchResults ? (
+            <div className="space-y-3">
+              <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                Accès rapide aux modules du système
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {SYSTEM_MODULES.slice(0, 8).map((mod) => {
+                  const Icon = mod.icon;
+                  return (
+                    <button
+                      key={mod.id}
+                      type="button"
+                      onClick={() => navigateFromSearch(mod.id, mod.requiredPerm)}
+                      className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl border border-slate-200/80 hover:border-[#0875F9]/50 hover:bg-blue-50/40 text-left transition-colors"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <span className="w-8 h-8 rounded-lg bg-[#0875F9]/10 text-[#0875F9] flex items-center justify-center shrink-0">
+                          <Icon className="w-4 h-4" />
+                        </span>
+                        <span className="text-xs font-bold text-[#071F49] truncate">{mod.label}</span>
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : globalSearchResults.total === 0 ? (
+            <div className="py-10 text-center space-y-1.5">
+              <p className="text-sm font-bold text-[#071F49]">
+                Aucun résultat pour « {globalSearchQuery.trim()} »
+              </p>
+              <p className="text-xs text-slate-500">
+                Essayez un autre mot-clé (nom d&apos;article, téléphone, numéro de reçu, fournisseur ou module).
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {globalSearchResults.modules.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Modules ({globalSearchResults.modules.length})
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {globalSearchResults.modules.map((mod) => {
+                      const Icon = mod.icon;
+                      return (
+                        <button
+                          key={mod.id}
+                          type="button"
+                          onClick={() => navigateFromSearch(mod.id, mod.requiredPerm)}
+                          className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 hover:bg-blue-50 border border-slate-200/80 text-left transition-colors"
+                        >
+                          <span className="flex items-center gap-2 min-w-0">
+                            <Icon className="w-4 h-4 text-[#0875F9] shrink-0" />
+                            <span className="text-xs font-bold text-[#071F49] truncate">{mod.label}</span>
+                          </span>
+                          <ArrowRight className="w-3.5 h-3.5 text-[#0875F9] shrink-0" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {globalSearchResults.products.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Produits ({globalSearchResults.products.length})
+                  </p>
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+                    {globalSearchResults.products.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => navigateFromSearch('products', 'products.view')}
+                        className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 bg-white hover:bg-blue-50/40 text-left transition-colors"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <ProductImage src={p.image_url} alt={p.name} className="w-8 h-8 rounded-lg object-cover shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-[#071F49] truncate">{p.name}</p>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              SKU: {p.sku} · Code: {p.barcode || '—'} · Stock: {p.stock_qty}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="text-xs font-extrabold text-[#0875F9] tabular-nums shrink-0">
+                          {formatCurrency(p.sale_price, currency)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {globalSearchResults.sales.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Ventes &amp; Reçus ({globalSearchResults.sales.length})
+                  </p>
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+                    {globalSearchResults.sales.map((s) => (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => navigateFromSearch('sales', 'sales.view')}
+                        className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 bg-white hover:bg-blue-50/40 text-left transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#071F49] truncate">
+                            {s.sale_number} {s.customer_name ? `· ${s.customer_name}` : ''}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            Caissier: {s.cashier_name} · {formatRelativeTime(s.created_at)}
+                          </p>
+                        </div>
+                        <span className="text-xs font-extrabold text-[#10B981] tabular-nums shrink-0">
+                          {formatCurrency(s.total, currency)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {globalSearchResults.customers.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Clients ({globalSearchResults.customers.length})
+                  </p>
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+                    {globalSearchResults.customers.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        onClick={() => navigateFromSearch('customers')}
+                        className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 bg-white hover:bg-blue-50/40 text-left transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#071F49] truncate">{c.full_name}</p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {c.phone || 'Sans téléphone'} {c.email ? `· ${c.email}` : ''}
+                          </p>
+                        </div>
+                        <span className="text-xs font-bold text-slate-600 tabular-nums shrink-0">
+                          Solde dû: {formatCurrency(c.balance_due, currency)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {globalSearchResults.suppliers.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Fournisseurs ({globalSearchResults.suppliers.length})
+                  </p>
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+                    {globalSearchResults.suppliers.map((sup) => (
+                      <button
+                        key={sup.id}
+                        type="button"
+                        onClick={() => navigateFromSearch('suppliers')}
+                        className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 bg-white hover:bg-blue-50/40 text-left transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#071F49] truncate">{sup.name}</p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {sup.phone || sup.email || sup.contact_name || 'Fournisseur'}
+                          </p>
+                        </div>
+                        <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {globalSearchResults.purchases.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Achats ({globalSearchResults.purchases.length})
+                  </p>
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+                    {globalSearchResults.purchases.map((pur) => (
+                      <button
+                        key={pur.id}
+                        type="button"
+                        onClick={() => navigateFromSearch('purchases')}
+                        className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 bg-white hover:bg-blue-50/40 text-left transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#071F49] truncate">
+                            {pur.purchase_number} · {pur.supplier_name}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">Statut: {pur.status}</p>
+                        </div>
+                        <span className="text-xs font-extrabold text-[#071F49] tabular-nums shrink-0">
+                          {formatCurrency(pur.total_amount, currency)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {globalSearchResults.mobileMoney.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                    MonCash / NatCash ({globalSearchResults.mobileMoney.length})
+                  </p>
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+                    {globalSearchResults.mobileMoney.map((mm) => (
+                      <button
+                        key={mm.id}
+                        type="button"
+                        onClick={() => navigateFromSearch('mobile_money')}
+                        className="w-full flex items-center justify-between gap-3 px-3.5 py-2.5 bg-white hover:bg-blue-50/40 text-left transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-[#071F49] truncate">
+                            {mm.provider.toUpperCase()} · {mm.reference || mm.phone_number}
+                          </p>
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {mm.tx_type} · {mm.phone_number}
+                          </p>
+                        </div>
+                        <span className="text-xs font-extrabold text-[#0875F9] tabular-nums shrink-0">
+                          {formatCurrency(mm.amount, currency)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {(globalSearchResults.categories.length > 0 ||
+                globalSearchResults.quotes.length > 0 ||
+                globalSearchResults.returns.length > 0 ||
+                globalSearchResults.expenses.length > 0 ||
+                globalSearchResults.promotions.length > 0) && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+                    Autres résultats
+                  </p>
+                  <div className="divide-y divide-slate-100 rounded-xl border border-slate-200 overflow-hidden">
+                    {globalSearchResults.categories.map((cat) => (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => navigateFromSearch('categories', 'products.view')}
+                        className="w-full flex items-center justify-between px-3.5 py-2 bg-white hover:bg-blue-50/40 text-left text-xs"
+                      >
+                        <span className="font-bold text-[#071F49]">Catégorie : {cat.name}</span>
+                        <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                      </button>
+                    ))}
+                    {globalSearchResults.quotes.map((qt) => (
+                      <button
+                        key={qt.id}
+                        type="button"
+                        onClick={() => navigateFromSearch('pos', 'pos.sell')}
+                        className="w-full flex items-center justify-between px-3.5 py-2 bg-white hover:bg-blue-50/40 text-left text-xs"
+                      >
+                        <span className="font-bold text-[#071F49]">
+                          Devis {qt.quote_number} {qt.customer_name ? `· ${qt.customer_name}` : ''}
+                        </span>
+                        <span className="font-bold text-[#0875F9] tabular-nums">
+                          {formatCurrency(qt.total, currency)}
+                        </span>
+                      </button>
+                    ))}
+                    {globalSearchResults.returns.map((ret) => (
+                      <button
+                        key={ret.id}
+                        type="button"
+                        onClick={() => navigateFromSearch('returns', 'sales.refund')}
+                        className="w-full flex items-center justify-between px-3.5 py-2 bg-white hover:bg-blue-50/40 text-left text-xs"
+                      >
+                        <span className="font-bold text-[#071F49]">
+                          Retour {ret.return_number} (Ticket {ret.sale_number})
+                        </span>
+                        <span className="font-bold text-[#EF4444] tabular-nums">
+                          {formatCurrency(ret.net_refund_amount, currency)}
+                        </span>
+                      </button>
+                    ))}
+                    {globalSearchResults.expenses.map((ex) => (
+                      <button
+                        key={ex.id}
+                        type="button"
+                        onClick={() => navigateFromSearch('treasury')}
+                        className="w-full flex items-center justify-between px-3.5 py-2 bg-white hover:bg-blue-50/40 text-left text-xs"
+                      >
+                        <span className="font-bold text-[#071F49]">
+                          Dépense : {ex.description} ({ex.category})
+                        </span>
+                        <span className="font-bold text-slate-700 tabular-nums">
+                          {formatCurrency(ex.amount, currency)}
+                        </span>
+                      </button>
+                    ))}
+                    {globalSearchResults.promotions.map((pr) => (
+                      <button
+                        key={pr.id}
+                        type="button"
+                        onClick={() => navigateFromSearch('promotions', 'promotions.manage')}
+                        className="w-full flex items-center justify-between px-3.5 py-2 bg-white hover:bg-blue-50/40 text-left text-xs"
+                      >
+                        <span className="font-bold text-[#071F49]">Promotion : {pr.name}</span>
+                        <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 };

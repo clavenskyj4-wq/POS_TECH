@@ -83,7 +83,7 @@ const OFFLINE_ICONS = [Wifi, WifiOff, Database, Activity, RefreshCw, Shield];
 type SyncStage = 'offline' | 'syncing' | 'online';
 
 export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
-  const { isAuthenticated, isPlatformOwner } = useAuth();
+  const { isAuthenticated } = useAuth();
   const [lang, setLang] = useState<LandingLang>(() => getSavedLandingLang());
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [syncStage, setSyncStage] = useState<SyncStage>('offline');
@@ -274,27 +274,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
             </div>
 
             {isAuthenticated ? (
-              <>
-                {isPlatformOwner && (
-                  <button
-                    type="button"
-                    onClick={() => navigateTo('/super-admin')}
-                    title={t.nav.superAdmin}
-                    className="px-3.5 py-2 rounded-xl text-sm font-semibold text-[#071B3B] hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    {t.nav.superAdmin}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => navigateTo('/app')}
-                  title={t.nav.mySpace}
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0866E9] hover:bg-[#0754C4] text-white text-sm font-bold shadow-md shadow-[#0866E9]/20 transition-colors whitespace-nowrap shrink-0"
-                >
-                  {t.nav.mySpace}
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => navigateTo('/app')}
+                title={t.nav.mySpace}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0866E9] hover:bg-[#0754C4] text-white text-sm font-bold shadow-md shadow-[#0866E9]/20 transition-colors whitespace-nowrap shrink-0"
+              >
+                {t.nav.mySpace}
+                <ArrowRight className="w-4 h-4" />
+              </button>
             ) : (
               <>
                 <button

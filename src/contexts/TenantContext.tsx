@@ -21,6 +21,7 @@ import {
   type EvaluatedTrialStatus,
 } from '../utils/trialSecurity';
 import { generateSmartTenantAlerts } from '../services/smartAlertService';
+import { isPlatformSuperAdminEmail } from '../utils/superAdminAuth';
 import type { PublicPlanCode, Store, Subscription, Tenant, TenantSettings } from '../types/database';
 
 interface TenantContextValue {
@@ -34,6 +35,7 @@ interface TenantContextValue {
   settings: TenantSettings | null;
   subscription: Subscription | null;
   trialStatus: EvaluatedTrialStatus;
+  isTenantLoading: boolean;
   refreshTrialStatus: () => Promise<void>;
   switchTenant: (tenantId: string) => void;
   createTenant: (input: {
@@ -45,8 +47,13 @@ interface TenantContextValue {
     currency: string;
     tax_rate: number;
     ownerUserId: string;
+    ownerName?: string;
     plan?: PublicPlanCode;
+    requireApproval?: boolean;
+    approvalNote?: string;
+    blankWorkspace?: boolean;
   }) => Promise<Tenant>;
+  updatePendingTenantPlan: (tenantId: string, plan: PublicPlanCode) => Promise<void>;
   isOnline: boolean;
   simulatedOffline: boolean;
   setSimulatedOffline: (val: boolean) => void;
@@ -60,34 +67,118 @@ interface TenantContextValue {
 const TenantContext = createContext<TenantContextValue | null>(null);
 const ACTIVE_TENANT_KEY = 'pos_tech_active_tenant_id';
 const LEGACY_ACTIVE_TENANT_KEY = 'pos_pro_active_tenant_id';
-const ACTIVE_USER_KEY = 'pos_tech_active_user_id';
-const DEFAULT_TENANT_ID = '11111111-1111-4111-8111-111111111111';
 
 export const TenantProvider: React.FC<{
+  activeUserId: string | null;
   activeTenantId: string;
   setActiveTenantId: (id: string) => void;
   children: React.ReactNode;
-}> = ({ activeTenantId, setActiveTenantId, children }) => {
+}> = ({ activeUserId, activeTenantId, setActiveTenantId, children }) => {
   const { isOnline, simulatedOffline, setSimulatedOffline } = useOnlineStatus();
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<string>(() => getLastSyncAt());
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0);
 
-  const tenants = useLiveQuery(() => db.tenants.toArray(), []) || [];
-  const activeTenant = useLiveQuery(() => db.tenants.get(activeTenantId), [activeTenantId]) ?? null;
+  const activeProfile = useLiveQuery(
+    async () => (activeUserId ? await db.profiles.get(activeUserId) : null),
+    [activeUserId]
+  );
+
+  const isPlatformOwner = Boolean(
+    activeProfile && isPlatformSuperAdminEmail(activeProfile.email)
+  );
+
+  const myMemberships = useLiveQuery(
+    async () => (activeUserId ? await db.tenantUsers.where('user_id').equals(activeUserId).toArray() : []),
+    [activeUserId]
+  );
+
+  const allTenants = useLiveQuery(() => db.tenants.toArray(), []);
+
+  const isTenantLoading =
+    allTenants === undefined ||
+    (Boolean(activeUserId) && (activeProfile === undefined || myMemberships === undefined));
+
+  const tenants = React.useMemo(() => {
+    if (!activeUserId || !allTenants) return [] as Tenant[];
+    if (isPlatformOwner) return allTenants;
+    const allowedIds = new Set(
+      (myMemberships || []).filter((m) => m.is_active).map((m) => m.tenant_id)
+    );
+    return allTenants.filter((t) => allowedIds.has(t.id));
+  }, [activeUserId, allTenants, isPlatformOwner, myMemberships]);
+
+  const activeTenant = React.useMemo(() => {
+    if (!activeTenantId) return null;
+    return tenants.find((t) => t.id === activeTenantId) ?? null;
+  }, [tenants, activeTenantId]);
+
+  const resolvedTenantId = activeTenant?.id || '';
+
+  const switchTenant = useCallback(
+    (tenantId: string) => {
+      setActiveTenantId(tenantId);
+      if (tenantId) {
+        localStorage.setItem(ACTIVE_TENANT_KEY, tenantId);
+      } else {
+        localStorage.removeItem(ACTIVE_TENANT_KEY);
+      }
+    },
+    [setActiveTenantId]
+  );
+
+  // Enforce strict per-user tenant isolation: never keep a foreign or demo tenant active for a new user
+  useEffect(() => {
+    if (!activeUserId) return;
+    if (allTenants === undefined || myMemberships === undefined || activeProfile === undefined) return;
+
+    if (isPlatformOwner) {
+      if (allTenants.length > 0 && !allTenants.some((t) => t.id === activeTenantId)) {
+        switchTenant(allTenants[0].id);
+      }
+      return;
+    }
+
+    const allowedIds = new Set(
+      myMemberships.filter((m) => m.is_active).map((m) => m.tenant_id)
+    );
+    const myTenants = allTenants.filter((t) => allowedIds.has(t.id));
+
+    if (myTenants.length === 0) {
+      if (activeTenantId !== '') {
+        switchTenant('');
+      }
+      return;
+    }
+
+    if (!myTenants.some((t) => t.id === activeTenantId)) {
+      switchTenant(myTenants[0].id);
+    }
+  }, [activeUserId, activeProfile, isPlatformOwner, allTenants, myMemberships, activeTenantId, switchTenant]);
+
   const settings = useLiveQuery(
-    () => db.tenantSettings.where('tenant_id').equals(activeTenantId).first(),
-    [activeTenantId]
+    async () =>
+      resolvedTenantId
+        ? await db.tenantSettings.where('tenant_id').equals(resolvedTenantId).first()
+        : undefined,
+    [resolvedTenantId]
   ) ?? null;
+
   const subscription = useLiveQuery(
-    () => db.subscriptions.where('tenant_id').equals(activeTenantId).first(),
-    [activeTenantId]
+    async () =>
+      resolvedTenantId
+        ? await db.subscriptions.where('tenant_id').equals(resolvedTenantId).first()
+        : undefined,
+    [resolvedTenantId]
   ) ?? null;
 
   const stores =
     useLiveQuery(
-      () => db.stores.where('tenant_id').equals(activeTenantId).toArray(),
-      [activeTenantId]
+      async () =>
+        resolvedTenantId
+          ? await db.stores.where('tenant_id').equals(resolvedTenantId).toArray()
+          : [],
+      [resolvedTenantId]
     ) || [];
 
   const [selectedStoreIdState, setSelectedStoreIdState] = useState<string>(() => {
@@ -95,8 +186,10 @@ export const TenantProvider: React.FC<{
   });
 
   useEffect(() => {
-    setSelectedStoreIdState(localStorage.getItem(`pos_tech_active_store_${activeTenantId}`) || '');
-  }, [activeTenantId]);
+    setSelectedStoreIdState(
+      resolvedTenantId ? localStorage.getItem(`pos_tech_active_store_${resolvedTenantId}`) || '' : ''
+    );
+  }, [resolvedTenantId]);
 
   const activeStore =
     stores.find((s) => s.id === selectedStoreIdState) ||
@@ -108,40 +201,28 @@ export const TenantProvider: React.FC<{
   const switchStore = useCallback(
     (storeId: string) => {
       setSelectedStoreIdState(storeId);
-      localStorage.setItem(`pos_tech_active_store_${activeTenantId}`, storeId);
+      if (resolvedTenantId) {
+        localStorage.setItem(`pos_tech_active_store_${resolvedTenantId}`, storeId);
+      }
     },
-    [activeTenantId]
+    [resolvedTenantId]
   );
-
-  const activeProfile = useLiveQuery(async () => {
-    const uid = localStorage.getItem(ACTIVE_USER_KEY);
-    if (!uid || uid === 'signed_out') return undefined;
-    return db.profiles.get(uid);
-  }, [activeTenantId]) ?? null;
 
   const trialStatus = evaluateTrialStatus(
     activeTenant,
     subscription,
-    Boolean(activeProfile?.is_platform_super_admin),
+    isPlatformSuperAdminEmail(activeProfile?.email),
     serverClockOffsetMs
-  );
-
-  const switchTenant = useCallback(
-    (tenantId: string) => {
-      setActiveTenantId(tenantId);
-      localStorage.setItem(ACTIVE_TENANT_KEY, tenantId);
-    },
-    [setActiveTenantId]
   );
 
   const refreshTrialStatus = useCallback(async () => {
     const supabase = getSupabaseClient();
-    if (!supabase || !isOnline || !activeTenantId) return;
+    if (!supabase || !isOnline || !resolvedTenantId) return;
     const { data: sess } = await supabase.auth.getSession();
     if (!sess.session?.user) return;
 
     const { data, error } = await supabase.rpc('get_tenant_trial_status', {
-      p_tenant_id: activeTenantId,
+      p_tenant_id: resolvedTenantId,
     });
     if (error || !data) return;
 
@@ -161,7 +242,7 @@ export const TenantProvider: React.FC<{
       }
     }
 
-    const localSub = await db.subscriptions.where('tenant_id').equals(activeTenantId).first();
+    const localSub = await db.subscriptions.where('tenant_id').equals(resolvedTenantId).first();
     if (localSub && (payload.trial_ends_at || payload.status)) {
       await db.subscriptions.update(localSub.id, {
         status: payload.status || localSub.status,
@@ -169,30 +250,37 @@ export const TenantProvider: React.FC<{
         expires_at: payload.expires_at || localSub.expires_at,
       });
     }
-    const localTenant = await db.tenants.get(activeTenantId);
+    const localTenant = await db.tenants.get(resolvedTenantId);
     if (localTenant && payload.tenant_status && payload.tenant_status !== localTenant.status) {
-      await db.tenants.update(activeTenantId, { status: payload.tenant_status });
+      await db.tenants.update(resolvedTenantId, { status: payload.tenant_status });
     }
-  }, [activeTenantId, isOnline]);
+  }, [resolvedTenantId, isOnline]);
 
   useEffect(() => {
     refreshTrialStatus();
-    if (activeTenantId) {
-      generateSmartTenantAlerts(activeTenantId).catch(() => {});
+    if (
+      resolvedTenantId &&
+      activeTenant &&
+      activeTenant.status !== 'pending_approval' &&
+      activeTenant.status !== 'suspended'
+    ) {
+      generateSmartTenantAlerts(resolvedTenantId).catch(() => {});
     }
-  }, [refreshTrialStatus, activeTenantId]);
+  }, [refreshTrialStatus, resolvedTenantId, activeTenant?.status]);
 
   const pendingSyncCount = useLiveQuery(
-    () =>
-      db.syncQueue
-        .where('tenant_id')
-        .equals(activeTenantId)
-        .filter((i) => i.status === 'pending' || i.status === 'failed')
-        .count(),
-    [activeTenantId]
+    async () =>
+      resolvedTenantId
+        ? await db.syncQueue
+            .where('tenant_id')
+            .equals(resolvedTenantId)
+            .filter((i) => i.status === 'pending' || i.status === 'failed')
+            .count()
+        : 0,
+    [resolvedTenantId]
   ) ?? 0;
 
-  // When authenticated with Supabase, automatically bind to the user's remote tenant if still on demo tenant
+  // When authenticated with Supabase, automatically bind to the user's remote tenant if they have a membership
   useEffect(() => {
     const supabase = getSupabaseClient();
     if (!supabase || !isOnline) return;
@@ -202,7 +290,11 @@ export const TenantProvider: React.FC<{
     const attachRemoteTenant = async () => {
       const res = await syncRemoteTenantsAndAuth();
       setLastSyncAt(getLastSyncAt());
-      if (res.firstTenantId && DEMO_TENANT_IDS.has(activeTenantId)) {
+      if (
+        res.firstTenantId &&
+        (isPlatformOwner || (myMemberships || []).some((m) => m.tenant_id === res.firstTenantId)) &&
+        (!resolvedTenantId || DEMO_TENANT_IDS.has(resolvedTenantId))
+      ) {
         switchTenant(res.firstTenantId);
       }
       await refreshTrialStatus();
@@ -219,22 +311,22 @@ export const TenantProvider: React.FC<{
     return () => {
       sub.subscription.unsubscribe();
     };
-  }, [activeTenantId, isOnline, switchTenant, refreshTrialStatus]);
+  }, [resolvedTenantId, isOnline, isPlatformOwner, myMemberships, switchTenant, refreshTrialStatus]);
 
   const triggerSync = useCallback(async (includePull = false) => {
-    if (!isOnline || isSyncing) {
+    if (!isOnline || isSyncing || !resolvedTenantId) {
       return { pushed: 0, pulled: 0, failed: 0 };
     }
     setIsSyncing(true);
     try {
-      const result = await runSyncCycle(activeTenantId, simulatedOffline, includePull);
+      const result = await runSyncCycle(resolvedTenantId, simulatedOffline, includePull);
       setLastSyncAt(getLastSyncAt());
-      generateSmartTenantAlerts(activeTenantId).catch(() => {});
+      generateSmartTenantAlerts(resolvedTenantId).catch(() => {});
       return { pushed: result.pushed, pulled: result.pulled, failed: result.failed };
     } finally {
       setIsSyncing(false);
     }
-  }, [activeTenantId, isOnline, isSyncing, simulatedOffline]);
+  }, [resolvedTenantId, isOnline, isSyncing, simulatedOffline]);
 
   // Auto-sync when connectivity returns or pending items exist while online
   useEffect(() => {
@@ -256,7 +348,11 @@ export const TenantProvider: React.FC<{
       currency: string;
       tax_rate: number;
       ownerUserId: string;
+      ownerName?: string;
       plan?: PublicPlanCode;
+      requireApproval?: boolean;
+      approvalNote?: string;
+      blankWorkspace?: boolean;
     }) => {
       const cleanEmail = (input.email || '').trim();
       if (!isValidEmail(cleanEmail)) {
@@ -267,6 +363,11 @@ export const TenantProvider: React.FC<{
 
       const symbols = CURRENCY_SYMBOLS;
       const chosenPlan: PublicPlanCode = input.plan || 'starter';
+
+      const ownerProfile = await db.profiles.get(input.ownerUserId);
+      const isSuper = isPlatformSuperAdminEmail(ownerProfile?.email);
+      const needsApproval = Boolean(input.requireApproval && !isSuper);
+      const keepBlank = Boolean(input.blankWorkspace || needsApproval);
 
       const supabase = getSupabaseClient();
       if (supabase && isOnline) {
@@ -299,10 +400,64 @@ export const TenantProvider: React.FC<{
             throw new Error(rpcRes.error.message);
           }
           if (rpcRes.data) {
+            const createdId = String(rpcRes.data);
+            if (needsApproval) {
+              const nowIso = new Date().toISOString();
+              await supabase
+                .from('tenants')
+                .update({
+                  status: 'pending_approval',
+                  owner_user_id: input.ownerUserId,
+                  owner_name:
+                    input.ownerName?.trim() || ownerProfile?.full_name || cleanEmail.split('@')[0],
+                  requested_plan: chosenPlan,
+                  approval_note: input.approvalNote?.trim() || null,
+                  updated_at: nowIso,
+                })
+                .eq('id', createdId);
+              await supabase
+                .from('subscriptions')
+                .update({
+                  status: 'pending_approval',
+                  plan: chosenPlan,
+                  trial_ends_at: null,
+                  updated_at: nowIso,
+                })
+                .eq('tenant_id', createdId);
+            }
+            if (keepBlank) {
+              await supabase.from('categories').delete().eq('tenant_id', createdId);
+            }
             await syncRemoteTenantsAndAuth();
             setLastSyncAt(getLastSyncAt());
-            const createdRemote = await db.tenants.get(String(rpcRes.data));
+            if (keepBlank) {
+              await db.categories.where('tenant_id').equals(createdId).delete();
+            }
+            const createdRemote = await db.tenants.get(createdId);
             if (createdRemote) {
+              if (needsApproval && createdRemote.status !== 'pending_approval') {
+                await db.tenants.update(createdId, {
+                  status: 'pending_approval',
+                  owner_user_id: input.ownerUserId,
+                  owner_name:
+                    input.ownerName?.trim() || ownerProfile?.full_name || cleanEmail.split('@')[0],
+                  requested_plan: chosenPlan,
+                  approval_note: input.approvalNote?.trim() || undefined,
+                });
+                const localSub = await db.subscriptions.where('tenant_id').equals(createdId).first();
+                if (localSub) {
+                  await db.subscriptions.update(localSub.id, {
+                    status: 'pending_approval',
+                    plan: chosenPlan,
+                    trial_ends_at: undefined,
+                  });
+                }
+                const updatedRemote = await db.tenants.get(createdId);
+                if (updatedRemote) {
+                  switchTenant(updatedRemote.id);
+                  return updatedRemote;
+                }
+              }
               switchTenant(createdRemote.id);
               return createdRemote;
             }
@@ -310,10 +465,7 @@ export const TenantProvider: React.FC<{
         }
       }
 
-      const ownerProfile = await db.profiles.get(input.ownerUserId);
-      const isSuper = Boolean(ownerProfile?.is_platform_super_admin);
-
-      if (!isSuper) {
+      if (!isSuper && !needsApproval) {
         const memberships = await db.tenantUsers.where('user_id').equals(input.ownerUserId).toArray();
         const memberTenantIds = memberships.map((m) => m.tenant_id);
         if (memberTenantIds.length > 0) {
@@ -332,6 +484,9 @@ export const TenantProvider: React.FC<{
       const paidEndIso = new Date(effectiveNowMs + 365 * 86400_000).toISOString();
 
       const planDef = await db.saasPlans.where('code').equals(chosenPlan).first();
+      const planDays = Math.max(1, planDef?.duration_days || 30);
+      const planEndIso = new Date(effectiveNowMs + planDays * 86400_000).toISOString();
+
       const tenantId = generateUuid();
       const slug = input.name
         .toLowerCase()
@@ -350,8 +505,12 @@ export const TenantProvider: React.FC<{
         address: 'Adresse principale',
         city: input.city,
         country: 'Haïti',
-        status: isSuper ? 'active' : 'trial',
+        status: isSuper ? 'active' : needsApproval ? 'pending_approval' : 'trial',
         license_key: `POSTECH-${chosenPlan.toUpperCase()}-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+        owner_user_id: input.ownerUserId,
+        owner_name: input.ownerName?.trim() || ownerProfile?.full_name || cleanEmail.split('@')[0],
+        requested_plan: chosenPlan,
+        approval_note: input.approvalNote?.trim() || undefined,
         created_at: now,
         updated_at: now,
       };
@@ -377,14 +536,14 @@ export const TenantProvider: React.FC<{
         id: generateUuid(),
         tenant_id: tenantId,
         plan: chosenPlan,
-        status: isSuper ? 'active' : 'trialing',
+        status: isSuper ? 'active' : needsApproval ? 'pending_approval' : 'trialing',
         monthly_price: planDef?.monthly_price ?? 0,
         max_users: planDef?.max_users ?? 9999,
         max_products: planDef?.max_products ?? 999999,
         max_stores: planDef?.max_stores ?? 9999,
         starts_at: now,
-        trial_ends_at: isSuper ? undefined : trialEndIso,
-        expires_at: isSuper ? paidEndIso : trialEndIso,
+        trial_ends_at: isSuper || needsApproval ? undefined : trialEndIso,
+        expires_at: isSuper ? paidEndIso : needsApproval ? planEndIso : trialEndIso,
         created_at: now,
         updated_at: now,
       };
@@ -432,16 +591,18 @@ export const TenantProvider: React.FC<{
             created_at: now,
             updated_at: now,
           });
-          await db.categories.add({
-            id: catId,
-            tenant_id: tenantId,
-            name: 'Boissons',
-            icon: 'CupSoda',
-            color: '#0875F9',
-            sort_order: 1,
-            created_at: now,
-            updated_at: now,
-          });
+          if (!keepBlank) {
+            await db.categories.add({
+              id: catId,
+              tenant_id: tenantId,
+              name: 'Boissons',
+              icon: 'CupSoda',
+              color: '#0875F9',
+              sort_order: 1,
+              created_at: now,
+              updated_at: now,
+            });
+          }
           await db.cashRegisters.add({
             id: generateUuid(),
             tenant_id: tenantId,
@@ -462,12 +623,64 @@ export const TenantProvider: React.FC<{
     [isOnline, serverClockOffsetMs, switchTenant]
   );
 
+  const updatePendingTenantPlan = useCallback(
+    async (tenantId: string, plan: PublicPlanCode) => {
+      const now = new Date().toISOString();
+      const planDef = await db.saasPlans.where('code').equals(plan).first();
+      const planDays = Math.max(1, planDef?.duration_days || 30);
+      const nextExpiresIso = new Date(Date.now() + planDays * 86400_000).toISOString();
+
+      await db.tenants.update(tenantId, {
+        requested_plan: plan,
+        updated_at: now,
+      });
+      const sub = await db.subscriptions.where('tenant_id').equals(tenantId).first();
+      if (sub) {
+        await db.subscriptions.update(sub.id, {
+          plan,
+          monthly_price: planDef?.monthly_price ?? 0,
+          max_users: planDef?.max_users ?? 9999,
+          max_products: planDef?.max_products ?? 999999,
+          max_stores: planDef?.max_stores ?? 9999,
+          expires_at: nextExpiresIso,
+          updated_at: now,
+        });
+      }
+
+      const supabase = getSupabaseClient();
+      if (supabase && isOnline) {
+        try {
+          await supabase
+            .from('tenants')
+            .update({ requested_plan: plan, updated_at: now })
+            .eq('id', tenantId);
+          if (sub) {
+            await supabase
+              .from('subscriptions')
+              .update({
+                plan,
+                monthly_price: planDef?.monthly_price ?? 0,
+                max_users: planDef?.max_users ?? 9999,
+                max_products: planDef?.max_products ?? 999999,
+                expires_at: nextExpiresIso,
+                updated_at: now,
+              })
+              .eq('id', sub.id);
+          }
+        } catch {
+          // Local update already succeeded
+        }
+      }
+    },
+    [isOnline]
+  );
+
   return (
     <TenantContext.Provider
       value={{
         tenants,
         activeTenant,
-        activeTenantId,
+        activeTenantId: resolvedTenantId,
         stores,
         activeStore,
         activeStoreId,
@@ -475,9 +688,11 @@ export const TenantProvider: React.FC<{
         settings,
         subscription,
         trialStatus,
+        isTenantLoading,
         refreshTrialStatus,
         switchTenant,
         createTenant,
+        updatePendingTenantPlan,
         isOnline,
         simulatedOffline,
         setSimulatedOffline,
@@ -508,5 +723,5 @@ export function getInitialTenantId(): string {
     localStorage.removeItem(LEGACY_ACTIVE_TENANT_KEY);
     return legacy;
   }
-  return DEFAULT_TENANT_ID;
+  return '';
 }

@@ -49,10 +49,10 @@
   background: rgba(7, 31, 73, 0.3);
 }
 
-/* Visible scrollbar for dark navy sidebar */
+/* Visible scrollbar for transparent sidebar */
 .sidebar-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.32) rgba(255, 255, 255, 0.06);
+  scrollbar-color: rgba(7, 31, 73, 0.2) rgba(7, 31, 73, 0.04);
 }
 
 .sidebar-scrollbar::-webkit-scrollbar {
@@ -60,17 +60,17 @@
 }
 
 .sidebar-scrollbar::-webkit-scrollbar-track {
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(7, 31, 73, 0.04);
   border-radius: 9999px;
 }
 
 .sidebar-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.32);
+  background: rgba(7, 31, 73, 0.2);
   border-radius: 9999px;
 }
 
 .sidebar-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.52);
+  background: rgba(7, 31, 73, 0.35);
 }
 
 /* Thermal receipt print rules for 58mm and 80mm printers */

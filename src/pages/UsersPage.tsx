@@ -28,7 +28,7 @@ const EMPTY_USER_FORM: UserDraft['form'] = {
 
 export const UsersPage: React.FC = () => {
   const { activeTenantId, isOnline } = useTenant();
-  const { user, hasPermission } = useAuth();
+  const { user, hasPermission, isPlatformOwner } = useAuth();
   const { showToast } = useToast();
   const { drafts, setDraft, clearDraft } = useDrafts();
 
@@ -401,11 +401,13 @@ export const UsersPage: React.FC = () => {
                           onChange={(e) => handleChangeUserRole(tu.id, e.target.value)}
                           className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold bg-white"
                         >
-                          {roles.map((r) => (
-                            <option key={r.id} value={r.id}>
-                              {r.name}
-                            </option>
-                          ))}
+                          {roles
+                            .filter((r) => r.code !== 'super_admin' || (isPlatformOwner && r.id === tu.role_id))
+                            .map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.name}
+                              </option>
+                            ))}
                         </select>
                       </td>
                       <td className="py-3 px-4">
@@ -489,11 +491,13 @@ export const UsersPage: React.FC = () => {
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
                 <tr>
                   <th className="py-3 px-4">Permission</th>
-                  {roles.map((r) => (
-                    <th key={r.id} className="py-3 px-3 text-center whitespace-nowrap">
-                      {r.name}
-                    </th>
-                  ))}
+                  {roles
+                    .filter((r) => r.code !== 'super_admin' || isPlatformOwner)
+                    .map((r) => (
+                      <th key={r.id} className="py-3 px-3 text-center whitespace-nowrap">
+                        {r.name}
+                      </th>
+                    ))}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -505,22 +509,24 @@ export const UsersPage: React.FC = () => {
                         {perm.module} · {perm.code}
                       </p>
                     </td>
-                    {roles.map((role) => {
-                      const has = rolePermissions.some(
-                        (rp) => rp.role_id === role.id && rp.permission_id === perm.id
-                      );
-                      return (
-                        <td key={role.id} className="py-2.5 px-3 text-center">
-                          <input
-                            type="checkbox"
-                            checked={has}
-                            disabled={!canManage || role.code === 'super_admin'}
-                            onChange={() => toggleRolePermission(role.id, perm.id)}
-                            className="w-4 h-4 accent-[#0875F9] cursor-pointer"
-                          />
-                        </td>
-                      );
-                    })}
+                    {roles
+                      .filter((r) => r.code !== 'super_admin' || isPlatformOwner)
+                      .map((role) => {
+                        const has = rolePermissions.some(
+                          (rp) => rp.role_id === role.id && rp.permission_id === perm.id
+                        );
+                        return (
+                          <td key={role.id} className="py-2.5 px-3 text-center">
+                            <input
+                              type="checkbox"
+                              checked={has}
+                              disabled={!canManage || role.code === 'super_admin'}
+                              onChange={() => toggleRolePermission(role.id, perm.id)}
+                              className="w-4 h-4 accent-[#0875F9] cursor-pointer"
+                            />
+                          </td>
+                        );
+                      })}
                   </tr>
                 ))}
               </tbody>

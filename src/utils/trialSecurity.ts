@@ -6,6 +6,7 @@ const CLOCK_GUARD_KEY = 'pos_tech_clock_guard_v1';
 
 export interface EvaluatedTrialStatus {
   isTrial: boolean;
+  isPendingApproval: boolean;
   isExpired: boolean;
   isSuspended: boolean;
   daysRemaining: number;
@@ -45,6 +46,7 @@ export function evaluateTrialStatus(
   if (!tenant) {
     return {
       isTrial: false,
+      isPendingApproval: false,
       isExpired: false,
       isSuspended: false,
       daysRemaining: TRIAL_DURATION_DAYS,
@@ -60,11 +62,16 @@ export function evaluateTrialStatus(
     subscription?.status === 'suspended' ||
     subscription?.status === 'cancelled';
 
+  const isPendingApproval =
+    !isSuspended &&
+    (tenant.status === 'pending_approval' || subscription?.status === 'pending_approval');
+
   const isTrial = tenant.status === 'trial' || subscription?.status === 'trialing';
 
   if (isSuperAdmin) {
     return {
       isTrial: false,
+      isPendingApproval: false,
       isExpired: false,
       isSuspended: false,
       daysRemaining: 365,
@@ -74,9 +81,23 @@ export function evaluateTrialStatus(
     };
   }
 
+  if (isPendingApproval) {
+    return {
+      isTrial: false,
+      isPendingApproval: true,
+      isExpired: false,
+      isSuspended: false,
+      daysRemaining: 0,
+      hoursRemaining: 0,
+      trialEndsAtIso: subscription?.expires_at || null,
+      clockTamperDetected: false,
+    };
+  }
+
   if (!isTrial) {
     return {
       isTrial: false,
+      isPendingApproval: false,
       isExpired: isSuspended,
       isSuspended,
       daysRemaining: 365,
@@ -105,6 +126,7 @@ export function evaluateTrialStatus(
 
   return {
     isTrial: true,
+    isPendingApproval: false,
     isExpired,
     isSuspended,
     daysRemaining,

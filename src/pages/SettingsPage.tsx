@@ -82,7 +82,7 @@ interface SettingsPageProps {
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'company' }) => {
   const { activeTenant, activeTenantId, settings, triggerSync, isSyncing, createTenant } = useTenant();
-  const { hasPermission, supabaseEmail, supabaseUserId, signInWithSupabase, signUpWithSupabase, user } = useAuth();
+  const { isPlatformOwner, hasPermission, supabaseEmail, supabaseUserId, signInWithSupabase, signUpWithSupabase, user } = useAuth();
   const { showToast } = useToast();
 
   const [tab, setTab] = useState<SettingsTab>(initialTab);
@@ -517,7 +517,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
               </button>
             ))}
           </div>
-          {hasPermission('saas.admin') && (
+          {isPlatformOwner && hasPermission('saas.admin') && (
             <button
               type="button"
               onClick={() => navigateTo('/super-admin')}

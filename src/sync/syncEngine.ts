@@ -3,6 +3,7 @@ import { getSupabaseClient, isSupabaseConfigured } from '../database/supabaseCli
 import { generateUuid } from '../utils/formatters';
 import { cleanupKeepOnlyClavens } from '../offline/seedLocalData';
 import { recordAuditEvent } from '../services/auditService';
+import { isPlatformSuperAdminEmail } from '../utils/superAdminAuth';
 import type { Category, Customer, Product, Supplier, SyncQueueItem } from '../types/database';
 
 export interface SyncProgress {
@@ -1097,7 +1098,12 @@ export async function syncRemoteTenantsAndAuth(): Promise<{
   ]);
 
   const cleanTenants = (tenantsRes.data || []).filter((t) => t.id !== REMOVED_DEMO_TENANT_ID);
-  const cleanProfiles = (profRes.data || []).filter((p) => !DEMO_ONLY_USER_IDS.has(p.id));
+  const cleanProfiles = (profRes.data || [])
+    .filter((p) => !DEMO_ONLY_USER_IDS.has(p.id))
+    .map((p) => ({
+      ...p,
+      is_platform_super_admin: isPlatformSuperAdminEmail(p.email),
+    }));
   const allowedTenantIds = new Set(cleanTenants.map((t) => t.id));
   const cleanSettings = (settingsRes.data || []).filter((s) => allowedTenantIds.has(s.tenant_id));
   const cleanSubs = (subsRes.data || []).filter((s) => allowedTenantIds.has(s.tenant_id));
@@ -1124,7 +1130,9 @@ export async function syncRemoteTenantsAndAuth(): Promise<{
     await cleanupKeepOnlyClavens(false);
   }
 
-  const firstTenantId = cleanTenants[0]?.id;
+  const memberTenantIds = new Set((tuRes.data || []).map((tu) => tu.tenant_id));
+  const firstMemberTenant = cleanTenants.find((t) => memberTenantIds.has(t.id));
+  const firstTenantId = firstMemberTenant?.id || (cleanTenants.length === 1 && tuRes.data?.length ? cleanTenants[0].id : undefined);
   if (firstTenantId) {
     await pullTenantFromSupabase(firstTenantId);
   }

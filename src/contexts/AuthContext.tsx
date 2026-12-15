@@ -2,9 +2,15 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../offline/dexieDb';
 import { getSupabaseClient } from '../database/supabaseClient';
-import { DEMO_TENANT_IDS, syncRemoteTenantsAndAuth } from '../sync/syncEngine';
+import { syncRemoteTenantsAndAuth } from '../sync/syncEngine';
 import { recordAuditEvent } from '../services/auditService';
 import { isPlatformSuperAdminEmail } from '../utils/superAdminAuth';
+import { generateUuid } from '../utils/formatters';
+import {
+  initGoogleAuthListener,
+  signInWithGooglePopup,
+  signOutGoogle,
+} from '../services/googleAuthService';
 import type { PermissionCode, Profile, Role, RoleCode } from '../types/database';
 
 interface AuthContextValue {
@@ -28,6 +34,7 @@ interface AuthContextValue {
   hasPermission: (perm: PermissionCode) => boolean;
   signInWithSupabase: (email: string, password: string) => Promise<void>;
   signUpWithSupabase: (email: string, password: string, fullName: string) => Promise<{ needsEmailConfirmation: boolean }>;
+  signInWithGoogle: () => Promise<{ profile: Profile; isNewProfile: boolean }>;
   signInLocal: (email: string) => Promise<void>;
   signOut: (reason?: 'manual' | 'inactivity') => Promise<void>;
 }
@@ -39,6 +46,9 @@ const LAST_ACTIVITY_KEY = 'pos_tech_last_activity_at';
 const LEGACY_LAST_ACTIVITY_KEY = 'pos_pro_last_activity_at';
 const TERMINAL_LOCKED_KEY = 'pos_tech_terminal_locked';
 export const INACTIVITY_TIMEOUT_MS = 45 * 60 * 1000; // 45 minutes
+
+const ACTIVE_TENANT_KEY = 'pos_tech_active_tenant_id';
+const LEGACY_ACTIVE_TENANT_KEY = 'pos_pro_active_tenant_id';
 
 function readAndMigrateKey(newKey: string, legacyKey: string): string | null {
   const cur = localStorage.getItem(newKey);
@@ -52,15 +62,30 @@ function readAndMigrateKey(newKey: string, legacyKey: string): string | null {
   return null;
 }
 
+export function getInitialUserId(): string | null {
+  const saved = readAndMigrateKey(ACTIVE_USER_KEY, LEGACY_ACTIVE_USER_KEY);
+  if (!saved || saved === 'signed_out') return null;
+  return saved;
+}
+
 export const AuthProvider: React.FC<{
   activeTenantId: string;
+  activeUserId?: string | null;
+  setActiveUserId?: (id: string | null) => void;
   children: React.ReactNode;
-}> = ({ activeTenantId, children }) => {
-  const [activeUserId, setActiveUserId] = useState<string | null>(() => {
-    const saved = readAndMigrateKey(ACTIVE_USER_KEY, LEGACY_ACTIVE_USER_KEY);
-    if (!saved || saved === 'signed_out') return null;
-    return saved;
-  });
+}> = ({ activeTenantId, activeUserId: controlledUserId, setActiveUserId: setControlledUserId, children }) => {
+  const [internalUserId, setInternalUserId] = useState<string | null>(() => getInitialUserId());
+  const activeUserId = controlledUserId !== undefined ? controlledUserId : internalUserId;
+  const setActiveUserId = useCallback(
+    (id: string | null) => {
+      if (setControlledUserId) {
+        setControlledUserId(id);
+      } else {
+        setInternalUserId(id);
+      }
+    },
+    [setControlledUserId]
+  );
   const [supabaseEmail, setSupabaseEmail] = useState<string | null>(null);
   const [supabaseUserId, setSupabaseUserId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -80,10 +105,18 @@ export const AuthProvider: React.FC<{
       return members.some((m) => m.is_active && Boolean(m.pin_code && m.pin_code.trim().length > 0));
     }, [activeTenantId]) ?? false;
 
-  const user = useLiveQuery(
+  const rawUser = useLiveQuery(
     async () => (activeUserId ? await db.profiles.get(activeUserId) : undefined),
     [activeUserId]
-  ) ?? null;
+  );
+
+  const user = React.useMemo(() => {
+    if (!rawUser) return null;
+    const isStrictSuperAdmin = isPlatformSuperAdminEmail(rawUser.email);
+    return rawUser.is_platform_super_admin === isStrictSuperAdmin
+      ? rawUser
+      : { ...rawUser, is_platform_super_admin: isStrictSuperAdmin };
+  }, [rawUser]);
 
   const membership = useLiveQuery(
     async () => {
@@ -98,21 +131,20 @@ export const AuthProvider: React.FC<{
 
   const activeRole = useLiveQuery(
     async () => {
+      const isStrictOwner = isPlatformSuperAdminEmail(user?.email);
       if (!membership) {
-        if (isPlatformSuperAdminEmail(user?.email)) {
+        if (isStrictOwner) {
           return db.roles.where('code').equals('super_admin').first();
-        }
-        if (user && DEMO_TENANT_IDS.has(activeTenantId)) {
-          return (
-            (await db.roles.get('r002-0002-4000-8000-000000000002')) ||
-            (await db.roles.where('code').equals('tenant_admin').first())
-          );
         }
         return undefined;
       }
-      return db.roles.get(membership.role_id);
+      const assignedRole = await db.roles.get(membership.role_id);
+      if (assignedRole?.code === 'super_admin' && !isStrictOwner) {
+        return db.roles.where('code').equals('tenant_admin').first();
+      }
+      return assignedRole;
     },
-    [membership, user?.id, user?.is_platform_super_admin, activeTenantId]
+    [membership, user?.id, user?.email, activeTenantId]
   ) ?? null;
 
   const permissions = useLiveQuery(
@@ -138,6 +170,7 @@ export const AuthProvider: React.FC<{
 
   const signOut = useCallback(async (reason: 'manual' | 'inactivity' = 'manual') => {
     explicitLoginPendingRef.current = false;
+    await signOutGoogle().catch(() => {});
     const supabase = getSupabaseClient();
     if (supabase) {
       await supabase.auth.signOut().catch(() => {});
@@ -148,6 +181,8 @@ export const AuthProvider: React.FC<{
     setWelcomeVisible(false);
     setIsTerminalLocked(false);
     localStorage.setItem(ACTIVE_USER_KEY, 'signed_out');
+    localStorage.removeItem(ACTIVE_TENANT_KEY);
+    localStorage.removeItem(LEGACY_ACTIVE_TENANT_KEY);
     localStorage.removeItem(LAST_ACTIVITY_KEY);
     localStorage.removeItem(TERMINAL_LOCKED_KEY);
     if (reason === 'inactivity') {
@@ -228,15 +263,32 @@ export const AuthProvider: React.FC<{
       setSupabaseEmail(sessionUser.email);
       setSupabaseUserId(sessionUser.id);
       const existing = await db.profiles.get(sessionUser.id);
+      const isStrictSuperAdmin = isPlatformSuperAdminEmail(sessionUser.email);
+      if (
+        existing &&
+        existing.is_suspended &&
+        !isStrictSuperAdmin &&
+        !isPlatformSuperAdminEmail(existing.email)
+      ) {
+        await supabase.auth.signOut().catch(() => {});
+        setActiveUserId(null);
+        localStorage.setItem(ACTIVE_USER_KEY, 'signed_out');
+        return;
+      }
       if (!existing) {
         const now = new Date().toISOString();
         await db.profiles.put({
           id: sessionUser.id,
           full_name: String(sessionUser.user_metadata?.full_name || sessionUser.email.split('@')[0]),
           email: sessionUser.email,
-          is_platform_super_admin: false,
+          is_platform_super_admin: isStrictSuperAdmin,
           created_at: now,
           updated_at: now,
+        });
+      } else if (existing.is_platform_super_admin !== isStrictSuperAdmin) {
+        await db.profiles.update(existing.id, {
+          is_platform_super_admin: isStrictSuperAdmin,
+          updated_at: new Date().toISOString(),
         });
       }
       setActiveUserId(sessionUser.id);
@@ -267,6 +319,13 @@ export const AuthProvider: React.FC<{
       sub.subscription.unsubscribe();
     };
   }, [markUserLoggedIn]);
+
+  useEffect(() => {
+    const unsubscribe = initGoogleAuthListener();
+    return () => {
+      unsubscribe();
+    };
+  }, []);
 
   const isPlatformOwner = Boolean(
     user &&
@@ -302,21 +361,53 @@ export const AuthProvider: React.FC<{
         setSupabaseEmail(data.user.email || email.trim());
         setSupabaseUserId(data.user.id);
         const existing = await db.profiles.get(data.user.id);
+        const isStrictSuperAdmin = isPlatformSuperAdminEmail(data.user.email || email);
+        if (
+          existing &&
+          existing.is_suspended &&
+          !isStrictSuperAdmin &&
+          !isPlatformSuperAdminEmail(existing.email)
+        ) {
+          await supabase.auth.signOut().catch(() => {});
+          explicitLoginPendingRef.current = false;
+          throw new Error(
+            'Votre compte a été suspendu par le Super Admin. Veuillez contacter l’administrateur central.'
+          );
+        }
         if (!existing) {
           const now = new Date().toISOString();
           await db.profiles.put({
             id: data.user.id,
             full_name: String(data.user.user_metadata?.full_name || email.split('@')[0]),
             email: data.user.email || email.trim(),
-            is_platform_super_admin: false,
+            is_platform_super_admin: isStrictSuperAdmin,
             created_at: now,
             updated_at: now,
+          });
+        } else if (existing.is_platform_super_admin !== isStrictSuperAdmin) {
+          await db.profiles.update(existing.id, {
+            is_platform_super_admin: isStrictSuperAdmin,
+            updated_at: new Date().toISOString(),
           });
         }
         setActiveUserId(data.user.id);
         localStorage.setItem(ACTIVE_USER_KEY, data.user.id);
         markUserLoggedIn();
         await syncRemoteTenantsAndAuth();
+        const syncedProfile = await db.profiles.get(data.user.id);
+        if (
+          syncedProfile &&
+          syncedProfile.is_suspended &&
+          !isPlatformSuperAdminEmail(syncedProfile.email)
+        ) {
+          await supabase.auth.signOut().catch(() => {});
+          setActiveUserId(null);
+          localStorage.setItem(ACTIVE_USER_KEY, 'signed_out');
+          explicitLoginPendingRef.current = false;
+          throw new Error(
+            'Votre compte a été suspendu par le Super Admin. Veuillez contacter l’administrateur central.'
+          );
+        }
       }
     } catch (err) {
       explicitLoginPendingRef.current = false;
@@ -374,10 +465,80 @@ export const AuthProvider: React.FC<{
     }
   }, [markUserLoggedIn]);
 
+  const signInWithGoogle = useCallback(async (): Promise<{ profile: Profile; isNewProfile: boolean }> => {
+    setIsLoading(true);
+    explicitLoginPendingRef.current = true;
+    try {
+      const googleUser = await signInWithGooglePopup();
+      const normalizedEmail = googleUser.email.trim().toLowerCase();
+      const allProfiles = await db.profiles.toArray();
+      const existing = allProfiles.find(
+        (p) => p.email.trim().toLowerCase() === normalizedEmail
+      );
+
+      const now = new Date().toISOString();
+      let resolvedProfile: Profile;
+      let isNewProfile = false;
+
+      if (existing) {
+        const isStrictSuperAdmin = isPlatformSuperAdminEmail(googleUser.email);
+        if (
+          existing.is_suspended &&
+          !isStrictSuperAdmin &&
+          !isPlatformSuperAdminEmail(existing.email)
+        ) {
+          signOutGoogle();
+          throw new Error(
+            'Votre compte a été suspendu par le Super Admin. Veuillez contacter l’administrateur central.'
+          );
+        }
+        resolvedProfile = {
+          ...existing,
+          full_name: existing.full_name?.trim() || googleUser.fullName,
+          avatar_url: googleUser.avatarUrl || existing.avatar_url,
+          is_platform_super_admin: isStrictSuperAdmin,
+          updated_at: now,
+        };
+        await db.profiles.put(resolvedProfile);
+      } else {
+        isNewProfile = true;
+        resolvedProfile = {
+          id: generateUuid(),
+          full_name: googleUser.fullName,
+          email: googleUser.email.trim(),
+          avatar_url: googleUser.avatarUrl,
+          is_platform_super_admin: isPlatformSuperAdminEmail(googleUser.email),
+          created_at: now,
+          updated_at: now,
+        };
+        await db.profiles.put(resolvedProfile);
+      }
+
+      setActiveUserId(resolvedProfile.id);
+      localStorage.setItem(ACTIVE_USER_KEY, resolvedProfile.id);
+      markUserLoggedIn();
+
+      return { profile: resolvedProfile, isNewProfile };
+    } catch (err) {
+      explicitLoginPendingRef.current = false;
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [markUserLoggedIn]);
+
   const signInLocal = useCallback(async (email: string) => {
     const found = await db.profiles.where('email').equals(email.trim()).first();
     if (!found) {
       throw new Error('Aucun compte trouvé avec cet e-mail.');
+    }
+    if (
+      found.is_suspended &&
+      !isPlatformSuperAdminEmail(found.email)
+    ) {
+      throw new Error(
+        'Votre compte a été suspendu par le Super Admin. Veuillez contacter l’administrateur central.'
+      );
     }
     setActiveUserId(found.id);
     localStorage.setItem(ACTIVE_USER_KEY, found.id);
@@ -489,6 +650,7 @@ export const AuthProvider: React.FC<{
         hasPermission,
         signInWithSupabase,
         signUpWithSupabase,
+        signInWithGoogle,
         signInLocal,
         signOut,
       }}

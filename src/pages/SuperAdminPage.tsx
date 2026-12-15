@@ -25,6 +25,7 @@ import {
   Check,
   XCircle,
   Clock,
+  Users,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../offline/dexieDb';
@@ -56,8 +57,10 @@ import {
   printSaasInvoice,
   syncSaasInvoicesFromSupabase,
 } from '../services/saasBillingService';
+import { isPlatformSuperAdminEmail } from '../utils/superAdminAuth';
 import { Modal } from '../components/common/Modal';
 import type {
+  Profile,
   SaasBillingCycle,
   SaasInvoice,
   SaasInvoiceStatus,
@@ -66,8 +69,9 @@ import type {
   SubscriptionPlan,
 } from '../types/database';
 
-type SuperAdminTab = 'overview' | 'tenants' | 'billing' | 'plans' | 'security';
-type TenantFilter = 'all' | 'active' | 'trial' | 'expired' | 'suspended';
+type SuperAdminTab = 'overview' | 'tenants' | 'accounts' | 'billing' | 'plans' | 'security';
+type TenantFilter = 'all' | 'pending_approval' | 'active' | 'trial' | 'expired' | 'suspended';
+type AccountFilter = 'all' | 'active' | 'suspended';
 
 const POS_TECH_LOGO_SRC = '/assets/aistudio/Cloud_Commerce_POS_Logo_77aa3c95.png';
 
@@ -79,7 +83,10 @@ export const SuperAdminPage: React.FC = () => {
   const [tab, setTab] = useState<SuperAdminTab>('overview');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<TenantFilter>('all');
+  const [accountSearch, setAccountSearch] = useState('');
+  const [accountFilter, setAccountFilter] = useState<AccountFilter>('all');
   const [busyTenantId, setBusyTenantId] = useState<string | null>(null);
+  const [busyProfileId, setBusyProfileId] = useState<string | null>(null);
   const [syncingAll, setSyncingAll] = useState(false);
 
   const [confirmLogout, setConfirmLogout] = useState(false);
@@ -88,7 +95,12 @@ export const SuperAdminPage: React.FC = () => {
   const [licenseActionTarget, setLicenseActionTarget] = useState<{
     tenantId: string;
     tenantName: string;
-    action: 'activate_year' | 'extend_trial_7d' | 'suspend' | 'reactivate';
+    action: 'approve_plan' | 'activate_year' | 'extend_trial_7d' | 'suspend' | 'reactivate';
+    planOverride?: SubscriptionPlan;
+  } | null>(null);
+  const [profileSuspensionTarget, setProfileSuspensionTarget] = useState<{
+    profile: Profile;
+    suspend: boolean;
   } | null>(null);
 
   const subscriptions = useLiveQuery(() => db.subscriptions.toArray(), []) || [];
@@ -174,19 +186,34 @@ export const SuperAdminPage: React.FC = () => {
         tenant.city.toLowerCase().includes(q);
       if (!matchesSearch) return false;
 
+      if (statusFilter === 'pending_approval') return tenant.status === 'pending_approval';
       if (statusFilter === 'active') return tenant.status === 'active' && !evalTrial.isExpired;
-      if (statusFilter === 'trial') return evalTrial.isTrial && !evalTrial.isExpired && tenant.status !== 'suspended';
-      if (statusFilter === 'expired') return evalTrial.isTrial && evalTrial.isExpired && tenant.status !== 'suspended';
+      if (statusFilter === 'trial') {
+        return evalTrial.isTrial && !evalTrial.isExpired && tenant.status !== 'suspended' && tenant.status !== 'pending_approval';
+      }
+      if (statusFilter === 'expired') {
+        return evalTrial.isTrial && evalTrial.isExpired && tenant.status !== 'suspended' && tenant.status !== 'pending_approval';
+      }
       if (statusFilter === 'suspended') return tenant.status === 'suspended';
       return true;
     });
   }, [tenantRows, search, statusFilter]);
 
+  const pendingApprovalRows = useMemo(
+    () => tenantRows.filter((r) => r.tenant.status === 'pending_approval'),
+    [tenantRows]
+  );
+
   const stats = useMemo(() => {
     const total = tenantRows.length;
+    const pendingApprovalCount = pendingApprovalRows.length;
     const activeCount = tenantRows.filter((r) => r.tenant.status === 'active' && !r.evalTrial.isExpired).length;
     const trialActiveCount = tenantRows.filter(
-      (r) => r.evalTrial.isTrial && !r.evalTrial.isExpired && r.tenant.status !== 'suspended'
+      (r) =>
+        r.evalTrial.isTrial &&
+        !r.evalTrial.isExpired &&
+        r.tenant.status !== 'suspended' &&
+        r.tenant.status !== 'pending_approval'
     ).length;
     const expiredOrSuspended = tenantRows.filter(
       (r) => r.tenant.status === 'suspended' || (r.evalTrial.isTrial && r.evalTrial.isExpired)
@@ -199,17 +226,18 @@ export const SuperAdminPage: React.FC = () => {
     }, 0);
     return {
       total,
+      pendingApprovalCount,
       activeCount,
       trialActiveCount,
       expiredOrSuspended,
       mrr,
       usersCount: profiles.length,
     };
-  }, [tenantRows, profiles.length]);
+  }, [tenantRows, pendingApprovalRows.length, profiles.length]);
 
   const executeTenantLicenseAction = async (
     tenantId: string,
-    action: 'activate_year' | 'extend_trial_7d' | 'suspend' | 'reactivate',
+    action: 'approve_plan' | 'activate_year' | 'extend_trial_7d' | 'suspend' | 'reactivate',
     planOverride?: SubscriptionPlan
   ) => {
     setBusyTenantId(tenantId);
@@ -217,9 +245,15 @@ export const SuperAdminPage: React.FC = () => {
       const nowIso = new Date().toISOString();
       const plusYearIso = new Date(Date.now() + 365 * 86400_000).toISOString();
       const plus7DaysIso = new Date(Date.now() + 7 * 86400_000).toISOString();
+      const tenant = await db.tenants.get(tenantId);
       const sub = await db.subscriptions.where('tenant_id').equals(tenantId).first();
-      const effectivePlan = planOverride || sub?.plan || 'pro';
-      const planDef = saasPlans.find((p) => p.code === effectivePlan);
+      const effectivePlan: SubscriptionPlan =
+        planOverride || sub?.plan || tenant?.requested_plan || 'starter';
+      const planDef =
+        saasPlans.find((p) => p.code === effectivePlan) ||
+        buildDefaultSaasPlans().find((p) => p.code === effectivePlan);
+      const planDays = Math.max(1, planDef?.duration_days || 30);
+      const planExpiresIso = new Date(Date.now() + planDays * 86400_000).toISOString();
 
       // 1. Appel RPC sécurisée Supabase si en ligne
       const supabase = getSupabaseClient();
@@ -231,7 +265,6 @@ export const SuperAdminPage: React.FC = () => {
           p_plan: effectivePlan,
         });
         if (rpcRes.error) {
-          // Fallback mise à jour directe si la migration 011 n'a pas encore été exécutée
           const nextTenantStatus =
             action === 'suspend' ? 'suspended' : action === 'extend_trial_7d' ? 'trial' : 'active';
           const nextSubStatus =
@@ -239,32 +272,76 @@ export const SuperAdminPage: React.FC = () => {
 
           const { error: tErr } = await supabase
             .from('tenants')
-            .update({ status: nextTenantStatus, updated_at: nowIso })
+            .update({
+              status: nextTenantStatus,
+              ...(action === 'approve_plan'
+                ? {
+                    approved_at: nowIso,
+                    approved_by: user?.email || 'Super Admin',
+                    requested_plan: effectivePlan,
+                  }
+                : {}),
+              updated_at: nowIso,
+            })
             .eq('id', tenantId);
           const { error: sErr } = await supabase
             .from('subscriptions')
             .update({
               status: nextSubStatus,
               plan: effectivePlan,
+              monthly_price: planDef?.monthly_price ?? sub?.monthly_price ?? 0,
+              max_users: planDef?.max_users ?? sub?.max_users ?? 9999,
+              max_products: planDef?.max_products ?? sub?.max_products ?? 999999,
+              max_stores: planDef?.max_stores ?? sub?.max_stores ?? 9999,
+              ...(action === 'approve_plan' ? { starts_at: nowIso } : {}),
               trial_ends_at: action === 'extend_trial_7d' ? plus7DaysIso : null,
               expires_at:
                 action === 'extend_trial_7d'
                   ? plus7DaysIso
-                  : action === 'activate_year'
-                    ? plusYearIso
-                    : sub?.expires_at || plusYearIso,
+                  : action === 'approve_plan'
+                    ? planExpiresIso
+                    : action === 'activate_year'
+                      ? plusYearIso
+                      : sub?.expires_at || plusYearIso,
               updated_at: nowIso,
             })
             .eq('tenant_id', tenantId);
           if (tErr || sErr) {
-            remoteErrorMsg = rpcRes.error.message || tErr?.message || sErr?.message || null;
+            remoteErrorMsg = tErr?.message || sErr?.message || rpcRes.error.message || null;
           }
         }
       }
 
       // 2. Mise à jour locale Dexie
-      if (action === 'activate_year') {
-        await db.tenants.update(tenantId, { status: 'active', updated_at: nowIso });
+      if (action === 'approve_plan') {
+        await db.tenants.update(tenantId, {
+          status: 'active',
+          requested_plan: effectivePlan,
+          approved_at: nowIso,
+          approved_by: user?.email || 'Super Admin',
+          updated_at: nowIso,
+        });
+        if (sub) {
+          await db.subscriptions.update(sub.id, {
+            status: 'active',
+            plan: effectivePlan,
+            monthly_price: planDef?.monthly_price ?? sub.monthly_price,
+            max_users: planDef?.max_users ?? sub.max_users,
+            max_products: planDef?.max_products ?? sub.max_products,
+            max_stores: planDef?.max_stores ?? sub.max_stores,
+            starts_at: nowIso,
+            trial_ends_at: undefined,
+            expires_at: planExpiresIso,
+            updated_at: nowIso,
+          });
+        }
+      } else if (action === 'activate_year') {
+        await db.tenants.update(tenantId, {
+          status: 'active',
+          approved_at: tenant?.approved_at || nowIso,
+          approved_by: tenant?.approved_by || user?.email || 'Super Admin',
+          updated_at: nowIso,
+        });
         if (sub) {
           await db.subscriptions.update(sub.id, {
             status: 'active',
@@ -308,6 +385,7 @@ export const SuperAdminPage: React.FC = () => {
       await refreshTrialStatus();
 
       const actionLabels = {
+        approve_plan: 'Accès vérifié et approuvé',
         activate_year: 'Licence annuelle activée',
         extend_trial_7d: 'Essai prolongé de +7 jours',
         suspend: 'Entreprise suspendue',
@@ -320,6 +398,66 @@ export const SuperAdminPage: React.FC = () => {
       }
     } finally {
       setBusyTenantId(null);
+    }
+  };
+
+  const executeToggleUserSuspension = async (targetProfile: Profile, suspend: boolean) => {
+    if (
+      targetProfile.is_platform_super_admin ||
+      isPlatformSuperAdminEmail(targetProfile.email) ||
+      targetProfile.id === user?.id
+    ) {
+      showToast('Action protégée', 'Le compte Super Admin ne peut pas être suspendu.', 'warning');
+      return;
+    }
+
+    setBusyProfileId(targetProfile.id);
+    try {
+      const nowIso = new Date().toISOString();
+      const supabase = getSupabaseClient();
+      let remoteErrorMsg: string | null = null;
+
+      if (supabase && isOnline) {
+        const rpcRes = await supabase.rpc('admin_toggle_user_suspension', {
+          p_user_id: targetProfile.id,
+          p_suspend: suspend,
+          p_reason: suspend ? 'Suspendu par le Super Admin' : null,
+        });
+        if (rpcRes.error) {
+          const { error: uErr } = await supabase
+            .from('profiles')
+            .update({
+              is_suspended: suspend,
+              suspended_at: suspend ? nowIso : null,
+              suspended_reason: suspend ? 'Suspendu par le Super Admin' : null,
+              updated_at: nowIso,
+            })
+            .eq('id', targetProfile.id);
+          if (uErr) {
+            remoteErrorMsg = uErr.message || rpcRes.error.message;
+          }
+        }
+      }
+
+      await db.profiles.update(targetProfile.id, {
+        is_suspended: suspend,
+        suspended_at: suspend ? nowIso : undefined,
+        suspended_reason: suspend ? 'Suspendu par le Super Admin' : undefined,
+        updated_at: nowIso,
+      });
+
+      const title = suspend ? 'Compte utilisateur suspendu' : 'Compte utilisateur réactivé';
+      if (remoteErrorMsg) {
+        showToast(`${title} (local)`, remoteErrorMsg, 'warning');
+      } else {
+        showToast(
+          title,
+          `${targetProfile.full_name} (${targetProfile.email}) a été ${suspend ? 'suspendu' : 'réactivé'}.`,
+          suspend ? 'warning' : 'success'
+        );
+      }
+    } finally {
+      setBusyProfileId(null);
     }
   };
 
@@ -599,26 +737,42 @@ export const SuperAdminPage: React.FC = () => {
           {[
             { id: 'overview', label: 'Vue Plateforme', icon: Activity, title: 'Indicateurs SaaS globaux et essais récents' },
             { id: 'tenants', label: 'Entreprises & Licences', icon: Building2, title: 'Gérer toutes les entreprises inscrites, essais 7j et suspensions' },
+            { id: 'accounts', label: 'Comptes Utilisateurs', icon: Users, title: 'Suspendre ou réactiver les comptes créés (hors Super Admin)' },
             { id: 'billing', label: 'Facturation SaaS', icon: Receipt, title: 'Factures SaaS, encaissements licences et revenus plateforme' },
             { id: 'plans', label: 'Plans & Tarifs Publics', icon: Crown, title: 'Configurer les formules Starter, Business et Premium' },
             { id: 'security', label: 'Sécurité & Maintenance', icon: ShieldCheck, title: 'Outils plateforme, purge démo et état cloud' },
           ].map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
+            const suspendedAccountsCount = profiles.filter(
+              (p) => p.is_suspended && !p.is_platform_super_admin && !isPlatformSuperAdminEmail(p.email)
+            ).length;
             return (
               <button
                 key={item.id}
                 type="button"
                 title={item.title}
                 onClick={() => setTab(item.id as SuperAdminTab)}
-                className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-[13.5px] font-semibold transition-colors ${
+                className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-[13.5px] font-semibold transition-colors ${
                   active
                     ? 'bg-[#0875F9] text-white shadow-md shadow-blue-950/40'
                     : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
                 }`}
               >
-                <Icon className="w-4 h-4 shrink-0" />
-                <span>{item.label}</span>
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </span>
+                {item.id === 'tenants' && stats.pendingApprovalCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-amber-400 text-[#071F49] text-[10px] font-extrabold tabular-nums">
+                    {stats.pendingApprovalCount}
+                  </span>
+                )}
+                {item.id === 'accounts' && suspendedAccountsCount > 0 && (
+                  <span className="px-1.5 py-0.5 rounded-md bg-red-500 text-white text-[10px] font-extrabold tabular-nums">
+                    {suspendedAccountsCount}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -700,6 +854,7 @@ export const SuperAdminPage: React.FC = () => {
           {[
             { id: 'overview', label: 'Vue Plateforme' },
             { id: 'tenants', label: 'Entreprises' },
+            { id: 'accounts', label: 'Comptes' },
             { id: 'billing', label: 'Facturation' },
             { id: 'plans', label: 'Plans Publics' },
             { id: 'security', label: 'Maintenance' },
@@ -721,11 +876,115 @@ export const SuperAdminPage: React.FC = () => {
         <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto space-y-6">
           {tab === 'overview' && (
             <div className="space-y-6">
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {pendingApprovalRows.length > 0 && (
+                <div className="bg-amber-50/90 rounded-2xl border border-amber-300 p-5 shadow-xs space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-xl bg-amber-500 text-white flex items-center justify-center shrink-0">
+                        <Clock className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h2 className="text-sm font-extrabold text-[#071F49]">
+                          Demandes en attente de vérification &amp; d&apos;approbation ({pendingApprovalRows.length})
+                        </h2>
+                        <p className="text-xs text-amber-900/80">
+                          Vérifiez la formule choisie dans les tarifs puis approuvez l&apos;accès pour débloquer l&apos;espace vierge du client.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatusFilter('pending_approval');
+                        setTab('tenants');
+                      }}
+                      className="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-xs font-bold text-[#071F49] hover:bg-amber-100/50"
+                    >
+                      Voir la file d&apos;attente
+                    </button>
+                  </div>
+
+                  <div className="overflow-x-auto bg-white rounded-xl border border-amber-200/80">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-amber-50/70 border-b border-amber-200/80 text-slate-600 font-bold">
+                        <tr>
+                          <th className="py-2.5 px-3">Entreprise / Demandeur</th>
+                          <th className="py-2.5 px-3">Plan choisi</th>
+                          <th className="py-2.5 px-3">Note / Référence</th>
+                          <th className="py-2.5 px-3 text-right">Décision Super Admin</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {pendingApprovalRows.map(({ tenant, sub }) => {
+                          const reqPlan = (sub?.plan || tenant.requested_plan || 'starter') as SubscriptionPlan;
+                          return (
+                            <tr key={tenant.id} className="hover:bg-amber-50/30">
+                              <td className="py-3 px-3">
+                                <p className="font-bold text-[#071F49]">{tenant.name}</p>
+                                <p className="text-[11px] text-slate-500">
+                                  {tenant.owner_name ? `${tenant.owner_name} · ` : ''}
+                                  {tenant.email}
+                                </p>
+                              </td>
+                              <td className="py-3 px-3">
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-[#0875F9] font-extrabold uppercase">
+                                  <Crown className="w-3 h-3 text-[#F59E0B]" />
+                                  {reqPlan}
+                                </span>
+                              </td>
+                              <td className="py-3 px-3 text-[11px] text-slate-600 max-w-[260px] truncate">
+                                {tenant.approval_note || `Créée ${formatDateTime(tenant.created_at)}`}
+                              </td>
+                              <td className="py-3 px-3 text-right space-x-1.5">
+                                <button
+                                  type="button"
+                                  disabled={busyTenantId === tenant.id}
+                                  onClick={() =>
+                                    setLicenseActionTarget({
+                                      tenantId: tenant.id,
+                                      tenantName: tenant.name,
+                                      action: 'approve_plan',
+                                      planOverride: reqPlan,
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white font-bold"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" /> Approuver ({reqPlan.toUpperCase()})
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busyTenantId === tenant.id}
+                                  onClick={() =>
+                                    setLicenseActionTarget({
+                                      tenantId: tenant.id,
+                                      tenantName: tenant.name,
+                                      action: 'suspend',
+                                    })
+                                  }
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-red-50 text-[#EF4444] font-bold hover:bg-red-100"
+                                >
+                                  <Ban className="w-3.5 h-3.5" /> Refuser
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
                   <p className="text-xs font-semibold text-slate-500">Entreprises inscrites</p>
                   <p className="text-2xl font-extrabold text-[#071F49] mt-1 tabular-nums">{stats.total}</p>
                   <p className="text-[11px] text-slate-400 mt-1">{stats.usersCount} profil(s) enregistré(s)</p>
+                </div>
+                <div className="bg-white rounded-2xl border border-amber-200/80 p-5 shadow-xs">
+                  <p className="text-xs font-semibold text-slate-500">En attente d&apos;approbation</p>
+                  <p className="text-2xl font-extrabold text-[#D97706] mt-1 tabular-nums">{stats.pendingApprovalCount}</p>
+                  <p className="text-[11px] text-slate-400 mt-1">À vérifier et valider</p>
                 </div>
                 <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs">
                   <p className="text-xs font-semibold text-slate-500">Licences actives</p>
@@ -748,10 +1007,10 @@ export const SuperAdminPage: React.FC = () => {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h2 className="text-sm font-extrabold text-[#071F49]">
-                      Entreprises récentes &amp; Suivi des essais
+                      Entreprises récentes &amp; Suivi des approbations
                     </h2>
                     <p className="text-xs text-slate-500">
-                      Activez une licence annuelle, prolongez un essai ou inspectez un espace client en un clic.
+                      Approuvez les nouvelles demandes, activez une licence annuelle ou inspectez un espace client en un clic.
                     </p>
                   </div>
                   <button
@@ -780,9 +1039,13 @@ export const SuperAdminPage: React.FC = () => {
                         <tr key={tenant.id} className="hover:bg-slate-50/70">
                           <td className="py-3 px-3 font-bold text-[#071F49]">{tenant.name}</td>
                           <td className="py-3 px-3 text-slate-600">{tenant.email}</td>
-                          <td className="py-3 px-3 uppercase font-bold text-[#0875F9]">{sub?.plan || 'starter'}</td>
+                          <td className="py-3 px-3 uppercase font-bold text-[#0875F9]">{sub?.plan || tenant.requested_plan || 'starter'}</td>
                           <td className="py-3 px-3">
-                            {tenant.status === 'suspended' ? (
+                            {tenant.status === 'pending_approval' ? (
+                              <span className="px-2 py-0.5 rounded-md bg-amber-50 text-[#D97706] font-bold">
+                                En attente d&apos;approbation
+                              </span>
+                            ) : tenant.status === 'suspended' ? (
                               <span className="px-2 py-0.5 rounded-md bg-red-50 text-[#EF4444] font-bold">Suspendu</span>
                             ) : evalTrial.isTrial ? (
                               <span
@@ -812,7 +1075,23 @@ export const SuperAdminPage: React.FC = () => {
                             >
                               <Play className="w-3 h-3" /> Ouvrir
                             </button>
-                            {(tenant.status === 'trial' || evalTrial.isTrial) && (
+                            {tenant.status === 'pending_approval' ? (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setLicenseActionTarget({
+                                    tenantId: tenant.id,
+                                    tenantName: tenant.name,
+                                    action: 'approve_plan',
+                                    planOverride: (sub?.plan || tenant.requested_plan || 'starter') as SubscriptionPlan,
+                                  })
+                                }
+                                title={`Vérifier et approuver l'accès de ${tenant.name}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#10B981] text-white font-bold hover:bg-[#059669]"
+                              >
+                                <CheckCircle2 className="w-3 h-3" /> Approuver
+                              </button>
+                            ) : (tenant.status === 'trial' || evalTrial.isTrial) && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -867,6 +1146,7 @@ export const SuperAdminPage: React.FC = () => {
                     className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-[#071F49]"
                   >
                     <option value="all">Tous les statuts</option>
+                    <option value="pending_approval">En attente d&apos;approbation</option>
                     <option value="active">Actives</option>
                     <option value="trial">En essai 7j</option>
                     <option value="expired">Essai expiré</option>
@@ -941,7 +1221,18 @@ export const SuperAdminPage: React.FC = () => {
                             </div>
                           </td>
                           <td className="py-3 px-4">
-                            {tenant.status === 'suspended' ? (
+                            {tenant.status === 'pending_approval' ? (
+                              <div className="space-y-0.5">
+                                <span className="inline-block px-2 py-0.5 rounded-md font-bold bg-amber-50 text-[#D97706]">
+                                  En attente d&apos;approbation
+                                </span>
+                                {tenant.approval_note && (
+                                  <p className="text-[10px] text-slate-500 max-w-[180px] truncate" title={tenant.approval_note}>
+                                    Note : {tenant.approval_note}
+                                  </p>
+                                )}
+                              </div>
+                            ) : tenant.status === 'suspended' ? (
                               <span className="px-2 py-0.5 rounded-md font-bold bg-red-50 text-[#EF4444]">
                                 Suspendu
                               </span>
@@ -998,6 +1289,24 @@ export const SuperAdminPage: React.FC = () => {
                                 <Play className="w-3 h-3" />
                                 {tenant.id === activeTenantId ? 'Espace actif' : 'Ouvrir'}
                               </button>
+                              {tenant.status === 'pending_approval' && (
+                                <button
+                                  type="button"
+                                  disabled={busyTenantId === tenant.id}
+                                  onClick={() =>
+                                    setLicenseActionTarget({
+                                      tenantId: tenant.id,
+                                      tenantName: tenant.name,
+                                      action: 'approve_plan',
+                                      planOverride: (sub?.plan || tenant.requested_plan || 'starter') as SubscriptionPlan,
+                                    })
+                                  }
+                                  title={`Vérifier et approuver l'accès de ${tenant.name}`}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#10B981] text-white font-bold hover:bg-[#059669]"
+                                >
+                                  <CheckCircle2 className="w-3 h-3" /> Approuver
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 disabled={busyTenantId === tenant.id}
@@ -1036,7 +1345,9 @@ export const SuperAdminPage: React.FC = () => {
                               >
                                 <CalendarPlus className="w-3 h-3" /> +7j essai
                               </button>
-                              {tenant.id !== activeTenantId && (
+                              {!isPlatformSuperAdminEmail(tenant.email) &&
+                                tenant.id !== '11111111-1111-4111-8111-111111111111' &&
+                                tenant.owner_user_id !== user?.id && (
                                 tenant.status === 'suspended' ? (
                                   <button
                                     type="button"
@@ -1081,6 +1392,180 @@ export const SuperAdminPage: React.FC = () => {
               </div>
             </div>
           )}
+
+          {tab === 'accounts' && (() => {
+            const q = accountSearch.trim().toLowerCase();
+            const filteredProfiles = profiles.filter((p) => {
+              const matchesSearch =
+                !q ||
+                (p.full_name || '').toLowerCase().includes(q) ||
+                (p.email || '').toLowerCase().includes(q);
+              if (!matchesSearch) return false;
+              const isSuspended = Boolean(p.is_suspended);
+              if (accountFilter === 'active') return !isSuspended;
+              if (accountFilter === 'suspended') return isSuspended;
+              return true;
+            });
+
+            return (
+              <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-xs">
+                <div className="p-5 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                  <div>
+                    <h2 className="text-base font-extrabold text-[#071F49]">
+                      Comptes Utilisateurs Créés &amp; Contrôle d&apos;Accès
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Suspendez ou réactivez n&apos;importe quel compte inscrit. Le compte Super Admin central est protégé et ne peut jamais être suspendu.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="relative">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        placeholder="Nom ou e-mail..."
+                        value={accountSearch}
+                        onChange={(e) => setAccountSearch(e.target.value)}
+                        className="pl-8 pr-3 py-1.5 rounded-xl border border-slate-300 text-xs w-56"
+                      />
+                    </div>
+                    <select
+                      value={accountFilter}
+                      onChange={(e) => setAccountFilter(e.target.value as AccountFilter)}
+                      className="rounded-xl border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-bold text-[#071F49]"
+                    >
+                      <option value="all">Tous les comptes ({profiles.length})</option>
+                      <option value="active">Actifs</option>
+                      <option value="suspended">Suspendus</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
+                      <tr>
+                        <th className="py-3 px-4">Compte utilisateur</th>
+                        <th className="py-3 px-4">Entreprises associées</th>
+                        <th className="py-3 px-4">Inscription</th>
+                        <th className="py-3 px-4">Statut</th>
+                        <th className="py-3 px-4 text-right">Action Super Admin</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {filteredProfiles.length === 0 ? (
+                        <tr>
+                          <td colSpan={5} className="py-10 text-center text-slate-400">
+                            Aucun compte utilisateur trouvé.
+                          </td>
+                        </tr>
+                      ) : (
+                        filteredProfiles.map((p) => {
+                          const isSuperAccount =
+                            Boolean(p.is_platform_super_admin) ||
+                            isPlatformSuperAdminEmail(p.email) ||
+                            p.id === user?.id;
+                          const linkedTenantIds = tenantUsers
+                            .filter((tu) => tu.user_id === p.id)
+                            .map((tu) => tu.tenant_id);
+                          const linkedTenants = tenants.filter((t) => linkedTenantIds.includes(t.id));
+
+                          return (
+                            <tr key={p.id} className="hover:bg-slate-50/70">
+                              <td className="py-3 px-4">
+                                <div className="flex items-center gap-2.5">
+                                  {p.avatar_url ? (
+                                    <img
+                                      src={p.avatar_url}
+                                      alt={p.full_name}
+                                      referrerPolicy="no-referrer"
+                                      className="w-8 h-8 rounded-full object-cover border border-slate-200 shrink-0"
+                                    />
+                                  ) : (
+                                    <div className="w-8 h-8 rounded-full bg-[#0875F9]/10 text-[#0875F9] font-bold text-xs flex items-center justify-center shrink-0">
+                                      {(p.full_name || p.email || 'U').slice(0, 2).toUpperCase()}
+                                    </div>
+                                  )}
+                                  <div className="min-w-0">
+                                    <p className="font-bold text-[#071F49]">{p.full_name || 'Utilisateur'}</p>
+                                    <p className="text-[11px] text-slate-500">{p.email}</p>
+                                  </div>
+                                </div>
+                              </td>
+                              <td className="py-3 px-4">
+                                {linkedTenants.length === 0 ? (
+                                  <span className="text-slate-400 italic">Aucune entreprise (espace vierge)</span>
+                                ) : (
+                                  <div className="flex flex-wrap gap-1">
+                                    {linkedTenants.map((lt) => (
+                                      <span
+                                        key={lt.id}
+                                        className="px-2 py-0.5 rounded-md bg-slate-100 text-[#071F49] font-semibold text-[11px]"
+                                      >
+                                        {lt.name}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 text-slate-500">
+                                {formatDateTime(p.created_at)}
+                              </td>
+                              <td className="py-3 px-4">
+                                {isSuperAccount ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#7042DB]/10 text-[#7042DB] font-bold">
+                                    <ShieldCheck className="w-3 h-3" /> Super Admin
+                                  </span>
+                                ) : p.is_suspended ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-50 text-[#EF4444] font-bold">
+                                    <Ban className="w-3 h-3" /> Suspendu
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-[#10B981] font-bold">
+                                    <CheckCircle2 className="w-3 h-3" /> Actif
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-4 text-right">
+                                {isSuperAccount ? (
+                                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-500 font-bold text-[11px]">
+                                    <Lock className="w-3 h-3" /> Compte protégé
+                                  </span>
+                                ) : p.is_suspended ? (
+                                  <button
+                                    type="button"
+                                    disabled={busyProfileId === p.id}
+                                    onClick={() =>
+                                      setProfileSuspensionTarget({ profile: p, suspend: false })
+                                    }
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-blue-50 text-[#0875F9] font-bold hover:bg-blue-100"
+                                  >
+                                    <CheckCircle2 className="w-3.5 h-3.5" /> Réactiver le compte
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busyProfileId === p.id}
+                                    onClick={() =>
+                                      setProfileSuspensionTarget({ profile: p, suspend: true })
+                                    }
+                                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-red-50 text-[#EF4444] font-bold hover:bg-red-100"
+                                  >
+                                    <Ban className="w-3.5 h-3.5" /> Suspendre le compte
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            );
+          })()}
 
           {tab === 'billing' && (
             <div className="space-y-5">
@@ -1852,28 +2337,32 @@ export const SuperAdminPage: React.FC = () => {
         onClose={() => setLicenseActionTarget(null)}
         onConfirm={async () => {
           if (!licenseActionTarget) return;
-          const { tenantId, action } = licenseActionTarget;
+          const { tenantId, action, planOverride } = licenseActionTarget;
           setLicenseActionTarget(null);
-          await executeTenantLicenseAction(tenantId, action);
+          await executeTenantLicenseAction(tenantId, action, planOverride);
         }}
         severity={licenseActionTarget?.action === 'suspend' ? 'danger' : 'info'}
         title={
-          licenseActionTarget?.action === 'activate_year'
-            ? 'Activer la licence annuelle'
-            : licenseActionTarget?.action === 'extend_trial_7d'
-              ? "Prolonger l'essai de 7 jours"
-              : licenseActionTarget?.action === 'suspend'
-                ? "Suspendre l'entreprise"
-                : "Réactiver l'entreprise"
+          licenseActionTarget?.action === 'approve_plan'
+            ? "Approuver l'accès & activer le plan"
+            : licenseActionTarget?.action === 'activate_year'
+              ? 'Activer la licence annuelle'
+              : licenseActionTarget?.action === 'extend_trial_7d'
+                ? "Prolonger l'essai de 7 jours"
+                : licenseActionTarget?.action === 'suspend'
+                  ? "Suspendre l'entreprise"
+                  : "Réactiver l'entreprise"
         }
         message={
-          licenseActionTarget?.action === 'activate_year'
-            ? `Confirmez-vous l'activation complète (1 an) pour « ${licenseActionTarget?.tenantName} » ?`
-            : licenseActionTarget?.action === 'extend_trial_7d'
-              ? `Accorder un nouvel essai gratuit de 7 jours à « ${licenseActionTarget?.tenantName} » ?`
-              : licenseActionTarget?.action === 'suspend'
-                ? `Confirmez-vous la suspension immédiate de « ${licenseActionTarget?.tenantName} » ?`
-                : `Confirmez-vous la réactivation de « ${licenseActionTarget?.tenantName} » ?`
+          licenseActionTarget?.action === 'approve_plan'
+            ? `Confirmez-vous la vérification et l'approbation de « ${licenseActionTarget?.tenantName} » sur le plan ${(licenseActionTarget.planOverride || 'starter').toUpperCase()} ?`
+            : licenseActionTarget?.action === 'activate_year'
+              ? `Confirmez-vous l'activation complète (1 an) pour « ${licenseActionTarget?.tenantName} » ?`
+              : licenseActionTarget?.action === 'extend_trial_7d'
+                ? `Accorder un nouvel essai gratuit de 7 jours à « ${licenseActionTarget?.tenantName} » ?`
+                : licenseActionTarget?.action === 'suspend'
+                  ? `Confirmez-vous la suspension immédiate de « ${licenseActionTarget?.tenantName} » ?`
+                  : `Confirmez-vous la réactivation de « ${licenseActionTarget?.tenantName} » ?`
         }
         confirmLabel="Confirmer"
       />
@@ -1907,6 +2396,29 @@ export const SuperAdminPage: React.FC = () => {
         title="Purger les comptes et entreprises démo"
         message="Cette action supprime définitivement en local et dans PostgreSQL tous les autres comptes et entreprises, en conservant uniquement Clavens et votre entreprise principale."
         confirmLabel="Purger maintenant"
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(profileSuspensionTarget)}
+        onClose={() => setProfileSuspensionTarget(null)}
+        onConfirm={async () => {
+          if (!profileSuspensionTarget) return;
+          const { profile, suspend } = profileSuspensionTarget;
+          setProfileSuspensionTarget(null);
+          await executeToggleUserSuspension(profile, suspend);
+        }}
+        severity={profileSuspensionTarget?.suspend ? 'danger' : 'info'}
+        title={
+          profileSuspensionTarget?.suspend
+            ? 'Suspendre ce compte utilisateur'
+            : 'Réactiver ce compte utilisateur'
+        }
+        message={
+          profileSuspensionTarget?.suspend
+            ? `Confirmez-vous la suspension du compte « ${profileSuspensionTarget.profile.full_name} » (${profileSuspensionTarget.profile.email}) ? Il ne pourra plus se connecter.`
+            : `Confirmez-vous la réactivation du compte « ${profileSuspensionTarget?.profile.full_name} » (${profileSuspensionTarget?.profile.email}) ?`
+        }
+        confirmLabel={profileSuspensionTarget?.suspend ? 'Suspendre' : 'Réactiver'}
       />
 
       <ConfirmModal

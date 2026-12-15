@@ -1,4 +1,4 @@
-export type TenantStatus = 'active' | 'suspended' | 'trial' | 'cancelled';
+export type TenantStatus = 'active' | 'pending_approval' | 'suspended' | 'trial' | 'cancelled';
 export type SubscriptionPlan = 'starter' | 'business' | 'pro' | 'premium' | 'enterprise';
 export type PublicPlanCode = 'starter' | 'business' | 'premium';
 
@@ -81,6 +81,12 @@ export interface Tenant {
   logo_url?: string;
   status: TenantStatus;
   license_key: string;
+  owner_user_id?: string;
+  owner_name?: string;
+  requested_plan?: SubscriptionPlan;
+  approval_note?: string;
+  approved_at?: string;
+  approved_by?: string;
   created_at: string;
   updated_at: string;
 }
@@ -155,7 +161,7 @@ export interface Subscription {
   id: string;
   tenant_id: string;
   plan: SubscriptionPlan;
-  status: 'active' | 'past_due' | 'trialing' | 'suspended' | 'cancelled';
+  status: 'active' | 'pending_approval' | 'past_due' | 'trialing' | 'suspended' | 'cancelled';
   monthly_price: number;
   max_users: number;
   max_products: number;
@@ -174,6 +180,9 @@ export interface Profile {
   phone?: string;
   avatar_url?: string;
   is_platform_super_admin: boolean;
+  is_suspended?: boolean;
+  suspended_at?: string;
+  suspended_reason?: string;
   created_at: string;
   updated_at: string;
 }

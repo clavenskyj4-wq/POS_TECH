@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -21,6 +21,7 @@ import {
   saveSupabaseRuntimeConfig,
 } from '../database/supabaseClient';
 import { PhoneInput } from '../components/common/PhoneInput';
+import { GoogleSignInButton } from '../components/common/GoogleSignInButton';
 import { sanitizePhoneForStorage } from '../utils/countryCodes';
 import { DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from '../utils/currencies';
 import { getQueryParam, navigateTo } from '../utils/router';
@@ -49,7 +50,7 @@ const BUSINESS_TYPES = [
 ];
 
 export const RegisterPage: React.FC = () => {
-  const { signUpWithSupabase, supabaseUserId, supabaseEmail, isLoading } = useAuth();
+  const { user, signUpWithSupabase, signInWithGoogle, supabaseUserId, supabaseEmail, isLoading } = useAuth();
   const { createTenant, isOnline } = useTenant();
 
   const initialPlanParam = getQueryParam('plan');
@@ -68,12 +69,14 @@ export const RegisterPage: React.FC = () => {
   const [taxRate, setTaxRate] = useState('10');
 
   const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleConnected, setGoogleConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [supaConfigError, setSupaConfigError] = useState<string | null>(null);
   const [emailConfirmationSent, setEmailConfirmationSent] = useState(false);
 
   // Inline Supabase config if not yet configured
-  const supaReady = isSupabaseConfigured();
+  const [supaReady, setSupaReady] = useState(() => isSupabaseConfigured());
   const [showSupaConfig, setShowSupaConfig] = useState(false);
   const [supaUrl, setSupaUrl] = useState('');
   const [supaAnonKey, setSupaAnonKey] = useState('');
@@ -88,6 +91,14 @@ export const RegisterPage: React.FC = () => {
     syncPublicSaasPlansFromSupabase();
   }, []);
 
+  const emailPrefilledRef = useRef(false);
+  useEffect(() => {
+    if (supabaseEmail && !emailPrefilledRef.current) {
+      emailPrefilledRef.current = true;
+      setEmail((prev) => prev || supabaseEmail);
+    }
+  }, [supabaseEmail]);
+
   const handleSaveSupaConfig = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setSupaConfigError(null);
@@ -101,6 +112,8 @@ export const RegisterPage: React.FC = () => {
       return;
     }
     saveSupabaseRuntimeConfig(supaUrl, supaAnonKey);
+    setSupaReady(isSupabaseConfigured());
+    setShowSupaConfig(false);
   };
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -113,14 +126,14 @@ export const RegisterPage: React.FC = () => {
       return;
     }
 
-    if (!supaReady) {
+    if (!supaReady && !(googleConnected && user)) {
       setError(
         'La connexion Supabase Auth / PostgreSQL est requise pour créer un compte et une entreprise cloud.'
       );
       setShowSupaConfig(true);
       return;
     }
-    if (!isOnline) {
+    if (supaReady && !isOnline) {
       setError(
         'Une connexion Internet active est requise pour créer un compte Supabase et initialiser votre entreprise.'
       );
@@ -131,7 +144,7 @@ export const RegisterPage: React.FC = () => {
       return;
     }
 
-    const resolvedEmail = (supabaseUserId ? supabaseEmail || email : email).trim();
+    const resolvedEmail = (email || (supabaseUserId ? supabaseEmail : '') || '').trim();
     if (!isValidEmail(resolvedEmail)) {
       setError("Une adresse e-mail valide est obligatoire pour activer l'essai gratuit de 7 jours.");
       return;
@@ -148,13 +161,27 @@ export const RegisterPage: React.FC = () => {
         currency,
         tax_rate: Math.max(0, Math.min(50, parseFloat(taxRate) || 0)),
         plan: selectedPlan,
+        ownerName: fullName.trim() || user?.full_name || resolvedEmail.split('@')[0],
+        requireApproval: true,
+        blankWorkspace: true,
       };
 
-      // If already signed into Supabase Auth, provision tenant directly via RPC
+      // If already signed into Supabase Auth, provision blank tenant awaiting Super Admin approval
       if (supabaseUserId) {
         await createTenant({
           ...tenantPayload,
           ownerUserId: supabaseUserId,
+        });
+        sessionStorage.removeItem(PENDING_TENANT_KEY);
+        navigateTo('/app');
+        return;
+      }
+
+      // If connected with Google and Supabase is not configured, create the blank isolated workspace awaiting approval
+      if (!supaReady && googleConnected && user) {
+        await createTenant({
+          ...tenantPayload,
+          ownerUserId: user.id,
         });
         sessionStorage.removeItem(PENDING_TENANT_KEY);
         navigateTo('/app');
@@ -194,6 +221,24 @@ export const RegisterPage: React.FC = () => {
       setError(err instanceof Error ? err.message : "Erreur lors de la création de l'entreprise.");
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleGoogleContinue = async () => {
+    setError(null);
+    setGoogleLoading(true);
+    try {
+      const { profile, isNewProfile } = await signInWithGoogle();
+      setGoogleConnected(true);
+      setFullName((prev) => prev || profile.full_name || '');
+      setEmail((prev) => prev || profile.email || '');
+      if (!isNewProfile) {
+        navigateTo('/app');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Échec de connexion avec Google.');
+    } finally {
+      setGoogleLoading(false);
     }
   };
 
@@ -346,7 +391,7 @@ export const RegisterPage: React.FC = () => {
 
             {/* Right Column: Registration Form */}
             <section className="lg:col-span-7 bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-6">
-              {!supaReady && (
+              {!supaReady && !(googleConnected && user) && (
                 <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 space-y-3">
                   <div className="flex items-start gap-2.5 text-xs text-amber-900">
                     <Database className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -411,6 +456,36 @@ export const RegisterPage: React.FC = () => {
                 </div>
               )}
 
+              {!supabaseUserId && (
+                <div className="space-y-3">
+                  <GoogleSignInButton
+                    onClick={handleGoogleContinue}
+                    disabled={submitting || isLoading}
+                    loading={googleLoading}
+                    label="Continuer avec Google"
+                  />
+                  {googleConnected && user && (
+                    <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs font-semibold text-[#10B981] flex flex-wrap items-center justify-between gap-2">
+                      <span>Compte Google connecté ({user.email}). Finalisez votre entreprise ci-dessous.</span>
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('/app')}
+                        className="font-extrabold text-[#0866E9] hover:underline"
+                      >
+                        Accéder à mon espace →
+                      </button>
+                    </div>
+                  )}
+                  <div className="relative flex items-center py-0.5">
+                    <div className="flex-grow border-t border-slate-200" />
+                    <span className="mx-3 shrink-0 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                      ou par e-mail
+                    </span>
+                    <div className="flex-grow border-t border-slate-200" />
+                  </div>
+                </div>
+              )}
+
               <form onSubmit={handleSubmit} noValidate className="space-y-6">
                 <p className="text-[11px] text-slate-500">
                   Les champs marqués d&apos;un <RequiredMark /> sont obligatoires.
@@ -454,23 +529,25 @@ export const RegisterPage: React.FC = () => {
                           />
                         </div>
                       </div>
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">
-                          Mot de passe (min. 6 caractères) <RequiredMark />
-                        </label>
-                        <div className="relative">
-                          <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="password"
-                            required
-                            minLength={6}
-                            placeholder="••••••••"
-                            value={password}
-                            onChange={(e) => setPassword(e.target.value)}
-                            className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
-                          />
+                      {(!googleConnected || supaReady) && (
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 mb-1">
+                            Mot de passe (min. 6 caractères) <RequiredMark />
+                          </label>
+                          <div className="relative">
+                            <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                            <input
+                              type="password"
+                              required={!googleConnected || supaReady}
+                              minLength={6}
+                              placeholder="••••••••"
+                              value={password}
+                              onChange={(e) => setPassword(e.target.value)}
+                              className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                            />
+                          </div>
                         </div>
-                      </div>
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -478,24 +555,22 @@ export const RegisterPage: React.FC = () => {
                     <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs font-semibold text-[#10B981]">
                       Session Supabase active ({supabaseEmail || 'Compte vérifié'}). Finalisez ci-dessous les informations de votre nouvelle entreprise.
                     </div>
-                    {!supabaseEmail && (
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">
-                          Adresse e-mail de l&apos;essai gratuit <RequiredMark />
-                        </label>
-                        <div className="relative">
-                          <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                          <input
-                            type="email"
-                            required
-                            placeholder="contact@monentreprise.com"
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
-                            className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
-                          />
-                        </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                        Adresse e-mail de l&apos;essai gratuit <RequiredMark />
+                      </label>
+                      <div className="relative">
+                        <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="email"
+                          required
+                          placeholder="contact@monentreprise.com"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                        />
                       </div>
-                    )}
+                    </div>
                   </div>
                 )}
 

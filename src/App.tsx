@@ -1,15 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Receipt, X } from 'lucide-react';
+import { Ban, LogOut, Receipt, X } from 'lucide-react';
 import { ensureSeeded } from './offline/seedLocalData';
 import { ToastProvider } from './contexts/ToastContext';
 import { TenantProvider, getInitialTenantId, useTenant } from './contexts/TenantContext';
-import { AuthProvider, ROLE_BADGE_LABELS, useAuth } from './contexts/AuthContext';
+import { AuthProvider, getInitialUserId, ROLE_BADGE_LABELS, useAuth } from './contexts/AuthContext';
 import { DraftProvider, useDrafts } from './contexts/DraftContext';
 import { MainLayout } from './layouts/MainLayout';
 import { LandingPage } from './pages/LandingPage';
 import { LoginPage } from './pages/LoginPage';
 import { RegisterPage } from './pages/RegisterPage';
 import { WelcomeSplashPage } from './pages/WelcomeSplashPage';
+import { OnboardingWorkspacePage } from './pages/OnboardingWorkspacePage';
 import { SuperAdminPage } from './pages/SuperAdminPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { POSPage } from './pages/POSPage';
@@ -30,13 +31,14 @@ import { AuditLogPage } from './pages/AuditLogPage';
 import { SettingsPage, type SettingsTab } from './pages/SettingsPage';
 import { ThermalReceiptModal } from './components/pos/ThermalReceiptModal';
 import { ReceiptVerifierModal } from './components/pos/ReceiptVerifierModal';
+import { BrandLoader } from './components/common/BrandLoader';
 import { getQueryParam, isPublicLandingPath, navigateTo, useAppRoute } from './utils/router';
 import type { AppModuleId } from './types/database';
 
 const AppContent: React.FC = () => {
   const { path } = useAppRoute();
-  const { isAuthenticated, user, activeRole, welcomeVisible, dismissWelcome } = useAuth();
-  const { activeTenant, settings } = useTenant();
+  const { isAuthenticated, isPlatformOwner, user, activeRole, welcomeVisible, dismissWelcome, signOut } = useAuth();
+  const { activeTenant, settings, trialStatus, isTenantLoading } = useTenant();
   const { activeSaleReceipt, setReceiptMinimized, closeSaleReceipt } = useDrafts();
 
   const [activeModule, setActiveModule] = useState<AppModuleId>('dashboard');
@@ -57,10 +59,12 @@ const AppContent: React.FC = () => {
   useEffect(() => {
     if ((path === '/app' || path === '/super-admin') && !isAuthenticated) {
       navigateTo('/connexion', { replace: true });
+    } else if (path === '/super-admin' && isAuthenticated && user && !isPlatformOwner) {
+      navigateTo('/app', { replace: true });
     } else if (path === '/connexion' && isAuthenticated) {
       navigateTo('/app', { replace: true });
     }
-  }, [path, isAuthenticated]);
+  }, [path, isAuthenticated, user, isPlatformOwner]);
 
   const handleCloseVerifyModal = () => {
     setVerifyModalToken(null);
@@ -94,8 +98,46 @@ const AppContent: React.FC = () => {
       return <LoginPage redirectTo={path === '/super-admin' ? '/super-admin' : '/app'} />;
     }
 
-    // 3. Post-login Welcome Splash Screen before entering workspace (only after explicit login)
-    if (welcomeVisible && user) {
+    if (user?.is_suspended && !isPlatformOwner) {
+      return (
+        <div className="min-h-screen bg-[#F3F6FB] flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-white rounded-3xl border border-red-200 p-8 text-center shadow-sm space-y-5">
+            <div className="w-14 h-14 rounded-2xl bg-red-50 text-[#EF4444] flex items-center justify-center mx-auto">
+              <Ban className="w-7 h-7" />
+            </div>
+            <div className="space-y-2">
+              <h1 className="text-xl font-extrabold text-[#071F49]">Compte utilisateur suspendu</h1>
+              <p className="text-sm text-slate-600">
+                Votre compte (<span className="font-bold text-[#071F49]">{user.email}</span>) a été suspendu par le Super Admin.
+              </p>
+              {user.suspended_reason && (
+                <p className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3 py-2">
+                  Motif : {user.suspended_reason}
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                await signOut('manual');
+                navigateTo('/');
+              }}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#071F49] text-white text-xs font-bold hover:bg-[#0B2A63]"
+            >
+              <LogOut className="w-4 h-4" />
+              Se déconnecter
+            </button>
+          </div>
+        </div>
+      );
+    }
+
+    // 3. Post-login Welcome Splash Screen before entering workspace (only once workspace is active)
+    if (
+      welcomeVisible &&
+      user &&
+      (isPlatformOwner || (activeTenant && !trialStatus.isPendingApproval && !trialStatus.isSuspended))
+    ) {
       return (
         <WelcomeSplashPage
           tenant={activeTenant}
@@ -106,12 +148,25 @@ const AppContent: React.FC = () => {
       );
     }
 
-    // 4. Dedicated 3rd Space: Standalone Super Admin Console (/super-admin)
-    if (path === '/super-admin') {
+    // 4. Dedicated 3rd Space: Standalone Super Admin Console (/super-admin) — strictly manofthetech22@gmail.com
+    if (path === '/super-admin' && isPlatformOwner) {
       return <SuperAdminPage />;
     }
 
-    // 5. Protected Private Tenant Workspace (/app)
+    // 5. Strict Isolation Gate for new accounts: Blank onboarding + Plan selection + Super Admin approval
+    if (isTenantLoading) {
+      return (
+        <div className="min-h-screen bg-[#F3F6FB] flex flex-col items-center justify-center text-[#071F49] p-4">
+          <BrandLoader size="md" label="Chargement de votre espace sécurisé..." />
+        </div>
+      );
+    }
+
+    if (!isPlatformOwner && (!activeTenant || trialStatus.isPendingApproval)) {
+      return <OnboardingWorkspacePage />;
+    }
+
+    // 6. Protected Private Tenant Workspace (/app)
     const renderModule = () => {
       switch (activeModule) {
         case 'dashboard':
@@ -178,7 +233,11 @@ const AppContent: React.FC = () => {
           if (mod === 'settings') setSettingsTab('company');
           setActiveModule(mod);
         }}
-        onOpenSaasAdmin={() => navigateTo('/super-admin')}
+        onOpenSaasAdmin={() => {
+          if (isPlatformOwner) {
+            navigateTo('/super-admin');
+          }
+        }}
       >
         {renderModule()}
       </MainLayout>
@@ -203,7 +262,7 @@ const AppContent: React.FC = () => {
           />
 
           {activeSaleReceipt.minimized && (
-            <div className="fixed bottom-4 right-4 z-50 flex items-center gap-2 bg-[#071F49] text-white pl-3.5 pr-2 py-2 rounded-2xl shadow-2xl border border-white/15">
+            <div className="fixed bottom-20 lg:bottom-4 right-4 z-50 flex items-center gap-2 bg-[#071F49] text-white pl-3.5 pr-2 py-2 rounded-2xl shadow-2xl border border-white/15">
               <button
                 type="button"
                 onClick={() => setReceiptMinimized(false)}
@@ -239,6 +298,7 @@ const AppContent: React.FC = () => {
 export default function App() {
   const [ready, setReady] = useState(false);
   const [activeTenantId, setActiveTenantId] = useState<string>(() => getInitialTenantId());
+  const [activeUserId, setActiveUserId] = useState<string | null>(() => getInitialUserId());
 
   useEffect(() => {
     ensureSeeded().then(() => setReady(true));
@@ -246,17 +306,24 @@ export default function App() {
 
   if (!ready) {
     return (
-      <div className="min-h-screen bg-[#071B3B] flex flex-col items-center justify-center text-white gap-3">
-        <div className="w-10 h-10 border-4 border-white/20 border-t-[#0866E9] rounded-full animate-spin" />
-        <p className="text-sm font-semibold text-blue-100">Initialisation de POS_TECH...</p>
+      <div className="min-h-screen bg-[#071B3B] flex flex-col items-center justify-center text-white p-4">
+        <BrandLoader size="lg" label="Initialisation de POS_TECH..." tone="dark" />
       </div>
     );
   }
 
   return (
     <ToastProvider>
-      <TenantProvider activeTenantId={activeTenantId} setActiveTenantId={setActiveTenantId}>
-        <AuthProvider activeTenantId={activeTenantId}>
+      <TenantProvider
+        activeUserId={activeUserId}
+        activeTenantId={activeTenantId}
+        setActiveTenantId={setActiveTenantId}
+      >
+        <AuthProvider
+          activeTenantId={activeTenantId}
+          activeUserId={activeUserId}
+          setActiveUserId={setActiveUserId}
+        >
           <DraftProvider activeTenantId={activeTenantId}>
             <AppContent />
           </DraftProvider>

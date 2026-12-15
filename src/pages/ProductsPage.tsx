@@ -18,7 +18,6 @@ import {
   ArrowDown,
   RotateCcw,
   Globe,
-  Loader2,
   Check,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -27,6 +26,7 @@ import { useTenant } from '../contexts/TenantContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useDrafts, type ProductDraft } from '../contexts/DraftContext';
+import { BrandLoader } from '../components/common/BrandLoader';
 import { ProductImage } from '../components/common/ProductImage';
 import { BarcodeSvg } from '../components/common/BarcodeSvg';
 import { Modal } from '../components/common/Modal';
@@ -1209,8 +1209,8 @@ export const ProductsPage: React.FC = () => {
                     className="w-20 h-20 border border-slate-200 shadow-2xs"
                   />
                   {imageProcessing && (
-                    <div className="absolute inset-0 bg-white/80 rounded-xl flex items-center justify-center">
-                      <Loader2 className="w-5 h-5 text-[#0875F9] animate-spin" />
+                    <div className="absolute inset-0 bg-white/85 rounded-xl flex items-center justify-center">
+                      <BrandLoader size="sm" />
                     </div>
                   )}
                 </div>
@@ -1272,7 +1272,7 @@ export const ProductsPage: React.FC = () => {
                           title="Rechercher des images produits en ligne"
                           className="px-3 py-2 rounded-xl bg-[#0875F9] hover:bg-[#0662D4] text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
                         >
-                          {imageSearchBusy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Search className="w-3.5 h-3.5" />}
+                          {imageSearchBusy ? <BrandLoader size="xs" /> : <Search className="w-3.5 h-3.5" />}
                           Rechercher
                         </button>
                       </div>
@@ -1374,7 +1374,7 @@ export const ProductsPage: React.FC = () => {
               title="Enregistrer le produit dans le catalogue"
               className="px-5 py-2 rounded-xl bg-[#0875F9] hover:bg-[#0662D4] text-white text-xs font-bold disabled:opacity-60 inline-flex items-center gap-1.5"
             >
-              {savingProduct && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              {savingProduct && <BrandLoader size="xs" />}
               {editing ? 'Enregistrer les modifications' : 'Enregistrer le produit'}
             </button>
           </div>
