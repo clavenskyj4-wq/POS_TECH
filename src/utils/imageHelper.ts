@@ -1,4 +1,5 @@
 import { getSupabaseClient, isSupabaseConfigured } from '../database/supabaseClient';
+import { getDesktopBridge } from '../desktop/desktopMode';
 
 export interface LoadedPdfImage {
   dataUrl: string;
@@ -132,7 +133,8 @@ export interface OnlineProductImageHit {
   title: string;
   imageUrl: string;
   thumbnailUrl: string;
-  sourceLabel: 'Open Food Facts' | 'Wikimedia Commons';
+  sourceLabel: string;
+  pageUrl?: string;
 }
 
 function loadRawImageElement(src: string, crossOrigin?: 'anonymous'): Promise<HTMLImageElement> {
@@ -163,7 +165,7 @@ export async function standardizeProductImageToWebP(
   size = STANDARD_PRODUCT_IMG_SIZE
 ): Promise<StandardizedProductImageResult> {
   let objectUrlToRevoke: string | null = null;
-  let img: HTMLImageElement;
+  let img: HTMLImageElement | null = null;
 
   try {
     if (typeof source === 'string') {
@@ -173,9 +175,51 @@ export async function standardizeProductImageToWebP(
       }
       if (clean.startsWith('data:image/')) {
         img = await loadRawImageElement(clean);
-      } else if (clean.startsWith('https://') || clean.startsWith('http://') || clean.startsWith('/')) {
+      } else if (clean.startsWith('https://') || clean.startsWith('http://')) {
+        const bridge = getDesktopBridge();
+        let loadedFromBridgeOrProxy = false;
+
+        if (bridge?.fetchImageDataUrl) {
+          try {
+            const ipcRes = await bridge.fetchImageDataUrl(clean);
+            if (ipcRes?.ok && ipcRes.dataUrl) {
+              img = await loadRawImageElement(ipcRes.dataUrl);
+              loadedFromBridgeOrProxy = true;
+            }
+          } catch {
+            // Fallback to direct fetch below
+          }
+        } else {
+          try {
+            const proxyUrl = `/api/products/image-proxy?url=${encodeURIComponent(clean)}`;
+            const proxyResp = await fetch(proxyUrl, { signal: AbortSignal.timeout(8000) });
+            if (proxyResp.ok) {
+              const fetchedBlob = await proxyResp.blob();
+              objectUrlToRevoke = URL.createObjectURL(fetchedBlob);
+              img = await loadRawImageElement(objectUrlToRevoke);
+              loadedFromBridgeOrProxy = true;
+            }
+          } catch {
+            // Fallback to direct CORS fetch below
+          }
+        }
+
+        if (!loadedFromBridgeOrProxy) {
+          try {
+            const resp = await fetch(clean, { mode: 'cors', signal: AbortSignal.timeout(7000) });
+            if (!resp.ok) {
+              throw new Error(`HTTP ${resp.status}`);
+            }
+            const fetchedBlob = await resp.blob();
+            objectUrlToRevoke = URL.createObjectURL(fetchedBlob);
+            img = await loadRawImageElement(objectUrlToRevoke);
+          } catch {
+            img = await loadRawImageElement(clean, 'anonymous');
+          }
+        }
+      } else if (clean.startsWith('/')) {
         try {
-          const resp = await fetch(clean, { mode: 'cors', signal: AbortSignal.timeout(8000) });
+          const resp = await fetch(clean, { mode: 'cors', signal: AbortSignal.timeout(7000) });
           if (!resp.ok) {
             throw new Error(`HTTP ${resp.status}`);
           }
@@ -183,7 +227,6 @@ export async function standardizeProductImageToWebP(
           objectUrlToRevoke = URL.createObjectURL(fetchedBlob);
           img = await loadRawImageElement(objectUrlToRevoke);
         } catch {
-          // Deuxième essai via balise Image CORS directe
           img = await loadRawImageElement(clean, 'anonymous');
         }
       } else {
@@ -192,6 +235,10 @@ export async function standardizeProductImageToWebP(
     } else {
       objectUrlToRevoke = URL.createObjectURL(source);
       img = await loadRawImageElement(objectUrlToRevoke);
+    }
+
+    if (!img) {
+      throw new Error("Impossible de décoder cette image.");
     }
 
     const canvas = document.createElement('canvas');
@@ -249,76 +296,160 @@ export async function standardizeProductImageToWebP(
   }
 }
 
+export async function standardizeOnlineProductHitToWebP(
+  hit: OnlineProductImageHit,
+  size = STANDARD_PRODUCT_IMG_SIZE
+): Promise<StandardizedProductImageResult> {
+  try {
+    return await standardizeProductImageToWebP(hit.imageUrl, size);
+  } catch (primaryErr) {
+    if (hit.thumbnailUrl && hit.thumbnailUrl !== hit.imageUrl) {
+      return await standardizeProductImageToWebP(hit.thumbnailUrl, size);
+    }
+    throw primaryErr;
+  }
+}
+
+const CLIENT_SEARCH_CACHE_TTL_MS = 3 * 60 * 1000;
+const clientSearchCache = new Map<string, { expiresAt: number; hits: OnlineProductImageHit[] }>();
+
+async function searchOpenFactsBrowserFallback(
+  host: string,
+  sourceLabel: string,
+  cleanQuery: string,
+  seenUrls: Set<string>
+): Promise<OnlineProductImageHit[]> {
+  const out: OnlineProductImageHit[] = [];
+  try {
+    const url = `https://${host}/cgi/search.pl?search_terms=${encodeURIComponent(
+      cleanQuery
+    )}&search_simple=1&action=process&json=1&page_size=6&fields=code,product_name,brands,image_front_url,image_url,image_front_small_url`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return out;
+    const data = await res.json();
+    const products = Array.isArray(data?.products) ? data.products : [];
+    for (let i = 0; i < products.length; i++) {
+      const p = products[i];
+      const imgUrl = (p?.image_front_url || p?.image_url || '').trim();
+      const thumbUrl = (p?.image_front_small_url || imgUrl).trim();
+      if (!imgUrl.startsWith('https://') || seenUrls.has(imgUrl)) continue;
+      seenUrls.add(imgUrl);
+      out.push({
+        id: `${sourceLabel}-${p?.code || i}`,
+        title: [p?.product_name, p?.brands].filter(Boolean).join(' · ') || cleanQuery,
+        imageUrl: imgUrl,
+        thumbnailUrl: thumbUrl,
+        sourceLabel,
+      });
+    }
+  } catch {
+    // Ignorer si l'API externe ne répond pas
+  }
+  return out;
+}
+
 export async function searchOnlineProductImages(query: string): Promise<OnlineProductImageHit[]> {
   const cleanQuery = query.trim();
   if (cleanQuery.length < 2) return [];
 
-  const results: OnlineProductImageHit[] = [];
+  const cacheKey = cleanQuery.toLowerCase();
+  const cached = clientSearchCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.hits;
+  }
+
+  // 1. Desktop Electron multi-site search (IPC Node.js sans CORS)
+  const bridge = getDesktopBridge();
+  if (bridge?.searchProductImages) {
+    try {
+      const desktopHits = await bridge.searchProductImages(cleanQuery);
+      if (Array.isArray(desktopHits) && desktopHits.length > 0) {
+        clientSearchCache.set(cacheKey, {
+          expiresAt: Date.now() + CLIENT_SEARCH_CACHE_TTL_MS,
+          hits: desktopHits,
+        });
+        return desktopHits;
+      }
+    } catch {
+      // Poursuivre avec le fallback navigateur ci-dessous
+    }
+  }
+
+  // 2. Web Backend multi-site search (/api/products/image-search)
+  if (!bridge) {
+    try {
+      const resp = await fetch(`/api/products/image-search?q=${encodeURIComponent(cleanQuery)}`, {
+        signal: AbortSignal.timeout(9000),
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { hits?: OnlineProductImageHit[] };
+        if (Array.isArray(data?.hits) && data.hits.length > 0) {
+          clientSearchCache.set(cacheKey, {
+            expiresAt: Date.now() + CLIENT_SEARCH_CACHE_TTL_MS,
+            hits: data.hits,
+          });
+          return data.hits;
+        }
+      }
+    } catch {
+      // Poursuivre avec le fallback navigateur ci-dessous
+    }
+  }
+
+  // 3. Fallback direct navigateur multi-catalogues (Open Food / Beauty / Products Facts + Wikimedia)
   const seenUrls = new Set<string>();
-
-  const offPromise = (async () => {
-    try {
-      const url = `https://world.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(
-        cleanQuery
-      )}&search_simple=1&action=process&json=1&page_size=8&fields=code,product_name,brands,image_front_url,image_url,image_front_small_url`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(6500) });
-      if (!res.ok) return;
-      const data = await res.json();
-      const products = Array.isArray(data?.products) ? data.products : [];
-      for (let i = 0; i < products.length; i++) {
-        const p = products[i];
-        const imgUrl = (p?.image_front_url || p?.image_url || '').trim();
-        const thumbUrl = (p?.image_front_small_url || imgUrl).trim();
-        if (!imgUrl.startsWith('https://') || seenUrls.has(imgUrl)) continue;
-        seenUrls.add(imgUrl);
-        results.push({
-          id: `off-${p?.code || i}`,
-          title: [p?.product_name, p?.brands].filter(Boolean).join(' · ') || cleanQuery,
-          imageUrl: imgUrl,
-          thumbnailUrl: thumbUrl,
-          sourceLabel: 'Open Food Facts',
-        });
+  const [offHits, obfHits, opfHits, wikiHits] = await Promise.all([
+    searchOpenFactsBrowserFallback('world.openfoodfacts.org', 'openfoodfacts.org', cleanQuery, seenUrls),
+    searchOpenFactsBrowserFallback('world.openbeautyfacts.org', 'openbeautyfacts.org', cleanQuery, seenUrls),
+    searchOpenFactsBrowserFallback('world.openproductsfacts.org', 'openproductsfacts.org', cleanQuery, seenUrls),
+    (async (): Promise<OnlineProductImageHit[]> => {
+      const out: OnlineProductImageHit[] = [];
+      try {
+        const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
+          cleanQuery
+        )}&gsrlimit=6&prop=imageinfo&iiprop=url|mime|dimensions&iiurlwidth=600&format=json&origin=*`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+        if (!res.ok) return out;
+        const data = await res.json();
+        const pages = data?.query?.pages ? (Object.values(data.query.pages) as Array<Record<string, unknown>>) : [];
+        for (const page of pages) {
+          const infoList = Array.isArray(page.imageinfo) ? (page.imageinfo as Array<Record<string, unknown>>) : [];
+          const info = infoList[0];
+          if (!info) continue;
+          const mime = String(info.mime || '');
+          const width = Number(info.width || 0);
+          if (!/^image\/(jpeg|jpg|png|webp)$/i.test(mime) || width < 180) continue;
+          const imgUrl = String(info.thumburl || info.url || '').trim();
+          if (!imgUrl.startsWith('https://') || seenUrls.has(imgUrl)) continue;
+          seenUrls.add(imgUrl);
+          const rawTitle = String(page.title || cleanQuery).replace(/^File:/i, '').replace(/\.[^.]+$/, '');
+          out.push({
+            id: `wiki-${String(page.pageid || rawTitle)}`,
+            title: rawTitle.slice(0, 70),
+            imageUrl: imgUrl,
+            thumbnailUrl: imgUrl,
+            sourceLabel: 'commons.wikimedia.org',
+          });
+        }
+      } catch {
+        // Ignorer si Wikimedia ne répond pas
       }
-    } catch {
-      // Ignorer si l'API externe ne répond pas
-    }
-  })();
+      return out;
+    })(),
+  ]);
 
-  const wikimediaPromise = (async () => {
-    try {
-      const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrsearch=${encodeURIComponent(
-        cleanQuery
-      )}&gsrlimit=8&prop=imageinfo&iiprop=url|mime|dimensions&iiurlwidth=600&format=json&origin=*`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(6500) });
-      if (!res.ok) return;
-      const data = await res.json();
-      const pages = data?.query?.pages ? Object.values(data.query.pages) as Array<Record<string, unknown>> : [];
-      for (const page of pages) {
-        const infoList = Array.isArray(page.imageinfo) ? (page.imageinfo as Array<Record<string, unknown>>) : [];
-        const info = infoList[0];
-        if (!info) continue;
-        const mime = String(info.mime || '');
-        const width = Number(info.width || 0);
-        if (!/^image\/(jpeg|jpg|png|webp)$/i.test(mime) || width < 160) continue;
-        const imgUrl = String(info.thumburl || info.url || '').trim();
-        if (!imgUrl.startsWith('https://') || seenUrls.has(imgUrl)) continue;
-        seenUrls.add(imgUrl);
-        const rawTitle = String(page.title || cleanQuery).replace(/^File:/i, '').replace(/\.[^.]+$/, '');
-        results.push({
-          id: `wiki-${String(page.pageid || rawTitle)}`,
-          title: rawTitle.slice(0, 60),
-          imageUrl: imgUrl,
-          thumbnailUrl: imgUrl,
-          sourceLabel: 'Wikimedia Commons',
-        });
-      }
-    } catch {
-      // Ignorer si Wikimedia ne répond pas
-    }
-  })();
-
-  await Promise.all([offPromise, wikimediaPromise]);
-  return results.slice(0, 12);
+  const fallbackResults = [...obfHits, ...offHits, ...opfHits];
+  if (fallbackResults.length < 10) {
+    fallbackResults.push(...wikiHits);
+  }
+  const finalHits = fallbackResults.slice(0, 20);
+  if (finalHits.length > 0) {
+    clientSearchCache.set(cacheKey, {
+      expiresAt: Date.now() + CLIENT_SEARCH_CACHE_TTL_MS,
+      hits: finalHits,
+    });
+  }
+  return finalHits;
 }
 
 export async function uploadProductImageToSupabaseStorage(

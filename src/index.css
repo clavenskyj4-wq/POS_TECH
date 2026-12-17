@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-sans: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -9,6 +10,31 @@
   :root {
     --font-sans: 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --app-canvas: #F3F6FB;
+    --app-surface: #FFFFFF;
+    --app-surface-2: #F8FAFD;
+    --app-surface-3: #F1F5F9;
+    --app-surface-hover: #E2E8F0;
+    --app-border: #E2E8F0;
+    --app-border-strong: #CBD5E1;
+    --app-text-primary: #071F49;
+    --app-text-secondary: #334155;
+    --app-text-muted: #64748B;
+    color-scheme: light;
+  }
+
+  html.dark {
+    --app-canvas: #0B1220;
+    --app-surface: #111B2E;
+    --app-surface-2: #16233A;
+    --app-surface-3: #1D2D49;
+    --app-surface-hover: #243656;
+    --app-border: #24334D;
+    --app-border-strong: #324667;
+    --app-text-primary: #F1F5F9;
+    --app-text-secondary: #CBD5E1;
+    --app-text-muted: #94A3B8;
+    color-scheme: dark;
   }
 
   html,
@@ -21,8 +47,173 @@
   }
 
   body {
-    background-color: #F3F6FB;
-    color: #071F49;
+    background-color: var(--app-canvas);
+    color: var(--app-text-primary);
+  }
+
+  html.dark select option {
+    background-color: #111B2E;
+    color: #F1F5F9;
+  }
+}
+
+/* Guaranteed opaque KPI & brand gradients with explicit solid fallback + standard sRGB linear-gradient */
+.kpi-card-blue {
+  background-color: #0875F9;
+  background-image: linear-gradient(135deg, #0875F9 0%, #044FC1 100%);
+}
+
+.kpi-card-emerald {
+  background-color: #10B981;
+  background-image: linear-gradient(135deg, #10B981 0%, #047857 100%);
+}
+
+.kpi-card-purple {
+  background-color: #7042DB;
+  background-image: linear-gradient(135deg, #7042DB 0%, #4E24B3 100%);
+}
+
+.kpi-card-amber {
+  background-color: #F59E0B;
+  background-image: linear-gradient(135deg, #F59E0B 0%, #D97706 100%);
+}
+
+.navy-panel-gradient {
+  background-color: #071F49;
+  background-image: linear-gradient(135deg, #071F49 0%, #0D3270 100%);
+}
+
+.navy-hero-gradient {
+  background-color: #071B3B;
+  background-image: linear-gradient(180deg, #071B3B 0%, #0A2552 50%, #0D316B 100%);
+}
+
+.navy-cta-gradient {
+  background-color: #071B3B;
+  background-image: linear-gradient(90deg, #071B3B 0%, #0A2B66 50%, #0866E9 100%);
+}
+
+.blue-accent-bar {
+  background-color: #0875F9;
+  background-image: linear-gradient(90deg, #0875F9 0%, #38BDF8 100%);
+}
+
+/* Semantic dark-mode support for workspace modules and dialogs without touching solid CTAs, KPIs, or printable receipts */
+@layer utilities {
+  html.dark .app-theme-scope :where(.bg-white):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:bg-"]) {
+    background-color: var(--app-surface);
+  }
+
+  html.dark .app-theme-scope :where(.bg-white\/95):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:bg-"]) {
+    background-color: rgba(17, 27, 46, 0.96);
+  }
+
+  html.dark .app-theme-scope :where(.bg-\[\#F3F6FB\]):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:bg-"]) {
+    background-color: var(--app-canvas);
+  }
+
+  html.dark .app-theme-scope :where(.bg-\[\#F8FAFD\], .bg-slate-50, .bg-slate-50\/80, .bg-slate-50\/70, .bg-slate-50\/60):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:bg-"]) {
+    background-color: var(--app-surface-2);
+  }
+
+  html.dark .app-theme-scope :where(.bg-slate-100, .bg-slate-100\/80, .bg-slate-100\/90, .bg-slate-200, .bg-slate-200\/70):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:bg-"]) {
+    background-color: var(--app-surface-3);
+  }
+
+  html.dark .app-theme-scope :where(.hover\:bg-slate-50, .hover\:bg-slate-100, .hover\:bg-slate-200, .hover\:bg-slate-200\/60):hover:not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:hover:bg-"]) {
+    background-color: var(--app-surface-hover);
+  }
+
+  html.dark .app-theme-scope :where(.hover\:bg-blue-50, .hover\:bg-blue-50\/40, .hover\:bg-blue-50\/60):hover:not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:hover:bg-"]) {
+    background-color: rgba(8, 117, 249, 0.16);
+  }
+
+  html.dark .app-theme-scope :where(.bg-blue-50, .bg-blue-50\/40, .bg-blue-50\/60, .bg-blue-50\/70):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:bg-"]) {
+    background-color: rgba(8, 117, 249, 0.15);
+  }
+
+  html.dark .app-theme-scope :where(.bg-emerald-50, .bg-emerald-50\/70):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:bg-"]) {
+    background-color: rgba(16, 185, 129, 0.15);
+  }
+
+  html.dark .app-theme-scope :where(.bg-amber-50, .bg-amber-50\/70):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:bg-"]) {
+    background-color: rgba(245, 158, 11, 0.16);
+  }
+
+  html.dark .app-theme-scope :where(.bg-red-50, .bg-red-50\/70):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:bg-"]) {
+    background-color: rgba(239, 68, 68, 0.16);
+  }
+
+  html.dark .app-theme-scope :where(.bg-purple-50):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:bg-"]) {
+    background-color: rgba(112, 66, 219, 0.18);
+  }
+
+  html.dark .app-theme-scope :where(.text-\[\#071F49\], .text-\[\#071F49\]\/85, .text-slate-900, .text-slate-800):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:text-"]) {
+    color: var(--app-text-primary);
+  }
+
+  html.dark .app-theme-scope :where(.text-slate-700, .text-slate-600):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:text-"]) {
+    color: var(--app-text-secondary);
+  }
+
+  html.dark .app-theme-scope :where(.text-slate-500, .text-slate-400):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:text-"]) {
+    color: var(--app-text-muted);
+  }
+
+  html.dark .app-theme-scope :where(.text-emerald-700, .text-emerald-800):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:text-"]) {
+    color: #34D399;
+  }
+
+  html.dark .app-theme-scope :where(.text-amber-700, .text-amber-800):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:text-"]) {
+    color: #FBBF24;
+  }
+
+  html.dark .app-theme-scope :where(.text-red-700, .text-red-800, .text-red-600):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:text-"]) {
+    color: #F87171;
+  }
+
+  html.dark .app-theme-scope :where(.text-blue-700, .text-blue-800):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:text-"]) {
+    color: #60A5FA;
+  }
+
+  html.dark .app-theme-scope :where(.border-slate-100, .border-slate-100\/80, .border-slate-200, .border-slate-200\/70, .border-slate-200\/80, .border-slate-200\/90, .border-slate-300):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:border-"]) {
+    border-color: var(--app-border);
+  }
+
+  html.dark .app-theme-scope :where(.border-blue-200, .border-blue-100):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:border-"]) {
+    border-color: rgba(59, 130, 246, 0.35);
+  }
+
+  html.dark .app-theme-scope :where(.border-emerald-200):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:border-"]) {
+    border-color: rgba(16, 185, 129, 0.35);
+  }
+
+  html.dark .app-theme-scope :where(.border-amber-200, .border-amber-300):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:border-"]) {
+    border-color: rgba(245, 158, 11, 0.35);
+  }
+
+  html.dark .app-theme-scope :where(.border-red-200, .border-red-100):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *):not([class*="dark:border-"]) {
+    border-color: rgba(239, 68, 68, 0.35);
+  }
+
+  html.dark .app-theme-scope :where(.divide-slate-100, .divide-slate-200):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *) > :not(:last-child) {
+    border-color: var(--app-border);
+  }
+
+  html.dark .app-theme-scope :where(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    color: var(--app-text-primary);
+  }
+
+  html.dark .app-theme-scope :where(input, textarea):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *)::placeholder {
+    color: #64748B;
+  }
+
+  /* Protect always-light surfaces such as printable thermal receipts and printed badge cards */
+  html.dark #thermal-receipt-print,
+  html.dark #thermal-receipt-print *,
+  html.dark .no-dark-surface,
+  html.dark .no-dark-surface * {
+    color-scheme: light;
   }
 }
 
@@ -49,10 +240,22 @@
   background: rgba(7, 31, 73, 0.3);
 }
 
+html.dark ::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+}
+
+html.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.42);
+}
+
 /* Visible scrollbar for transparent sidebar */
 .sidebar-scrollbar {
   scrollbar-width: thin;
   scrollbar-color: rgba(7, 31, 73, 0.2) rgba(7, 31, 73, 0.04);
+}
+
+html.dark .sidebar-scrollbar {
+  scrollbar-color: rgba(148, 163, 184, 0.28) rgba(148, 163, 184, 0.06);
 }
 
 .sidebar-scrollbar::-webkit-scrollbar {
@@ -71,6 +274,14 @@
 
 .sidebar-scrollbar::-webkit-scrollbar-thumb:hover {
   background: rgba(7, 31, 73, 0.35);
+}
+
+html.dark .sidebar-scrollbar::-webkit-scrollbar-track {
+  background: rgba(148, 163, 184, 0.06);
+}
+
+html.dark .sidebar-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.28);
 }
 
 /* Thermal receipt print rules for 58mm and 80mm printers */

@@ -5,6 +5,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import nodemailer from 'nodemailer';
+import {
+  fetchSafeExternalImage,
+  searchOnlineProductImagesServer,
+} from './src/server/productImageSearch.ts';
 
 dotenv.config();
 
@@ -413,6 +417,39 @@ async function startServer() {
     } catch {
       recordBucketFailure(verifyIpKey, SERVER_MAX_ATTEMPTS + 5);
       res.json({ valid: false });
+    }
+  });
+
+  app.get('/api/products/image-search', async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (q.length < 2) {
+      res.json({ hits: [] });
+      return;
+    }
+    try {
+      const hits = await searchOnlineProductImagesServer(q);
+      res.json({ hits });
+    } catch {
+      res.json({ hits: [] });
+    }
+  });
+
+  app.get('/api/products/image-proxy', async (req, res) => {
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!rawUrl) {
+      res.status(400).json({ error: 'URL manquante.' });
+      return;
+    }
+    try {
+      const { buffer, contentType } = await fetchSafeExternalImage(rawUrl);
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.send(buffer);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Impossible de charger l'image externe.",
+      });
     }
   });
 

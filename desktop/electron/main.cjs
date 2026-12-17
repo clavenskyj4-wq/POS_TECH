@@ -3,6 +3,7 @@
 const path = require('path');
 const { app, BrowserWindow, Menu, dialog, ipcMain, shell } = require('electron');
 const { LocalDiskStore, hashPassword, verifyPassword } = require('./localDiskStore.cjs');
+const { searchProductImagesDesktop, fetchSafeExternalImageDataUrl } = require('./productSearch.cjs');
 
 let mainWindow = null;
 let diskStore = null;
@@ -203,6 +204,26 @@ function registerIpcHandlers() {
     store.ensureDirectories();
     await shell.openPath(store.dataDir);
     return true;
+  });
+
+  ipcMain.handle('pos-tech:search-product-images', async (_event, query) => {
+    try {
+      return await searchProductImagesDesktop(query);
+    } catch {
+      return [];
+    }
+  });
+
+  ipcMain.handle('pos-tech:fetch-image-data-url', async (_event, rawUrl) => {
+    try {
+      const dataUrl = await fetchSafeExternalImageDataUrl(rawUrl);
+      return { ok: true, dataUrl };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "Impossible de télécharger l'image.",
+      };
+    }
   });
 }
 

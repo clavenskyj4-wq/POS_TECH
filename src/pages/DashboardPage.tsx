@@ -58,6 +58,7 @@ import { useTenant } from '../contexts/TenantContext';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useDrafts } from '../contexts/DraftContext';
+import { useTheme } from '../contexts/ThemeContext';
 import { ProductImage } from '../components/common/ProductImage';
 import { Modal } from '../components/common/Modal';
 import { ConfirmModal } from '../components/common/ConfirmModal';
@@ -114,6 +115,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   const { user, activeRole, hasPermission } = useAuth();
   const { showToast } = useToast();
   const { openSaleReceipt } = useDrafts();
+  const { isDark } = useTheme();
 
   const [period, setPeriod] = useState<PeriodFilter>('week');
   const [storageMb, setStorageMb] = useState<string>('12.5 MB');
@@ -644,9 +646,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
         </div>
       </div>
 
-      {/* 4 Gradient KPI Cards matching reference image */}
+      {/* 4 Gradient KPI Cards with guaranteed-opaque sRGB backgrounds */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="rounded-2xl bg-gradient-to-br from-[#0875F9] to-[#044FC1] text-white p-5 shadow-sm flex items-end justify-between">
+        <div className="rounded-2xl kpi-card-blue text-white p-5 shadow-sm flex items-end justify-between">
           <div className="flex items-start gap-3.5">
             <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
               <TrendingUp className="w-5 h-5" />
@@ -662,7 +664,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           <MiniBars />
         </div>
 
-        <div className="rounded-2xl bg-gradient-to-br from-[#10B981] to-[#047857] text-white p-5 shadow-sm flex items-end justify-between">
+        <div className="rounded-2xl kpi-card-emerald text-white p-5 shadow-sm flex items-end justify-between">
           <div className="flex items-start gap-3.5">
             <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
               <Receipt className="w-5 h-5" />
@@ -676,7 +678,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           <MiniBars />
         </div>
 
-        <div className="rounded-2xl bg-gradient-to-br from-[#7042DB] to-[#4E24B3] text-white p-5 shadow-sm flex items-end justify-between">
+        <div className="rounded-2xl kpi-card-purple text-white p-5 shadow-sm flex items-end justify-between">
           <div className="flex items-start gap-3.5">
             <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
               <Package className="w-5 h-5" />
@@ -690,7 +692,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           <MiniBars />
         </div>
 
-        <div className="rounded-2xl bg-gradient-to-br from-[#F59E0B] to-[#D97706] text-white p-5 shadow-sm flex items-end justify-between">
+        <div className="rounded-2xl kpi-card-amber text-white p-5 shadow-sm flex items-end justify-between">
           <div className="flex items-start gap-3.5">
             <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
               <Users className="w-5 h-5" />
@@ -708,20 +710,22 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
       {/* Middle Row: Sales Evolution + Top Products + Low Stock */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Évolution des Ventes */}
-        <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs flex flex-col">
+        <div className="lg:col-span-5 bg-white dark:bg-[#111B2E] rounded-2xl border border-slate-200/80 dark:border-slate-800 p-5 shadow-xs flex flex-col">
           <div className="flex items-center justify-between gap-2 mb-4">
             <div className="flex items-center gap-2">
-              <TrendingUp className="w-4 h-4 text-[#071F49]" />
-              <h2 className="text-base font-bold text-[#071F49]">Évolution des Ventes</h2>
+              <TrendingUp className="w-4 h-4 text-[#071F49] dark:text-slate-100" />
+              <h2 className="text-base font-bold text-[#071F49] dark:text-slate-100">Évolution des Ventes</h2>
             </div>
-            <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-lg">
+            <div className="flex items-center gap-1 bg-slate-100 dark:bg-[#16233A] p-0.5 rounded-lg">
               {(['day', 'week', 'month', 'year'] as PeriodFilter[]).map((p) => (
                 <button
                   key={p}
                   title={`Afficher l'évolution : ${PERIOD_LABELS[p]}`}
                   onClick={() => setPeriod(p)}
                   className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors ${
-                    period === p ? 'bg-white text-[#0875F9] shadow-xs' : 'text-slate-500 hover:text-[#071F49]'
+                    period === p
+                      ? 'bg-white dark:bg-[#0875F9] text-[#0875F9] dark:text-white shadow-xs'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-[#071F49] dark:hover:text-slate-100'
                   }`}
                 >
                   {p === 'day' ? 'Jour' : p === 'week' ? 'Sem' : p === 'month' ? 'Mois' : 'An'}
@@ -734,14 +738,23 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
               <AreaChart data={chartData} margin={{ top: 8, right: 10, left: -12, bottom: 0 }}>
                 <defs>
                   <linearGradient id="salesBlueGradient" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#0875F9" stopOpacity={0.22} />
+                    <stop offset="5%" stopColor="#0875F9" stopOpacity={isDark ? 0.34 : 0.22} />
                     <stop offset="95%" stopColor="#0875F9" stopOpacity={0.01} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} />
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  stroke={isDark ? '#24334D' : '#E2E8F0'}
+                  vertical={false}
+                />
+                <XAxis
+                  dataKey="name"
+                  tick={{ fontSize: 11, fill: isDark ? '#94A3B8' : '#64748B' }}
+                  axisLine={false}
+                  tickLine={false}
+                />
                 <YAxis
-                  tick={{ fontSize: 11, fill: '#64748B' }}
+                  tick={{ fontSize: 11, fill: isDark ? '#94A3B8' : '#64748B' }}
                   axisLine={false}
                   tickLine={false}
                   tickFormatter={(v) => formatCompactCurrency(Number(v), currencySymbol)}
@@ -750,7 +763,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                   contentStyle={{
                     backgroundColor: '#071F49',
                     borderRadius: '10px',
-                    border: 'none',
+                    border: isDark ? '1px solid #24334D' : 'none',
                     color: '#FFFFFF',
                     fontSize: '12px',
                     fontWeight: 700,
@@ -763,8 +776,8 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                   stroke="#0875F9"
                   strokeWidth={2.5}
                   fill="url(#salesBlueGradient)"
-                  dot={{ r: 4, fill: '#0875F9', stroke: '#FFFFFF', strokeWidth: 2 }}
-                  activeDot={{ r: 6, fill: '#0875F9', stroke: '#FFFFFF', strokeWidth: 2 }}
+                  dot={{ r: 4, fill: '#0875F9', stroke: isDark ? '#111B2E' : '#FFFFFF', strokeWidth: 2 }}
+                  activeDot={{ r: 6, fill: '#0875F9', stroke: isDark ? '#111B2E' : '#FFFFFF', strokeWidth: 2 }}
                 />
               </AreaChart>
             </ResponsiveContainer>
@@ -1058,7 +1071,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                   value={posSearch}
                   onChange={(e) => setPosSearch(e.target.value)}
                   onKeyDown={handleBarcodeEnter}
-                  className="w-full rounded-lg bg-white text-[#071F49] pl-8 pr-3 py-1.5 text-xs focus:outline-none"
+                  className="no-dark-surface w-full rounded-lg bg-white text-[#071F49] pl-8 pr-3 py-1.5 text-xs focus:outline-none"
                 />
               </div>
               <button
@@ -1119,7 +1132,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
               </div>
 
               {/* 3x2 Product Cards Grid */}
-              <div className="flex-1 p-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2 content-start bg-[#F8FAFD]">
+              <div className="flex-1 p-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2 content-start bg-[#F8FAFD] dark:bg-[#0E1729]">
                 {posProducts.map((prod) => (
                   <button
                     key={prod.id}
@@ -1130,7 +1143,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                         : `Ajouter ${prod.name} au panier rapide`
                     }
                     onClick={() => addToCart(prod)}
-                    className={`bg-white rounded-xl border border-slate-200/80 p-2 flex flex-col items-center text-center transition-all group ${
+                    className={`bg-white dark:bg-[#16233A] rounded-xl border border-slate-200/80 dark:border-slate-800 p-2 flex flex-col items-center text-center transition-all group ${
                       !isRegisterOpen || prod.stock_qty <= 0
                         ? 'opacity-55 cursor-not-allowed'
                         : 'hover:border-[#0875F9] hover:shadow-sm'
@@ -1142,10 +1155,10 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                       alt={prod.name}
                       className="w-16 h-16 mb-1.5"
                     />
-                    <p className="text-[11px] font-bold text-[#071F49] leading-tight line-clamp-2 group-hover:text-[#0875F9]">
+                    <p className="text-[11px] font-bold text-[#071F49] dark:text-slate-100 leading-tight line-clamp-2 group-hover:text-[#0875F9] dark:group-hover:text-[#38BDF8]">
                       {prod.name}
                     </p>
-                    <p className="text-xs font-extrabold text-[#071F49] tabular-nums mt-1">
+                    <p className="text-xs font-extrabold text-[#071F49] dark:text-slate-200 tabular-nums mt-1">
                       {formatCurrency(prod.sale_price, currency)}
                     </p>
                   </button>
@@ -1154,7 +1167,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
             </div>
 
             {/* Cart & Actions Panel */}
-            <div className="md:col-span-5 flex flex-col justify-between p-3 bg-white">
+            <div className="md:col-span-5 flex flex-col justify-between p-3 bg-white dark:bg-[#111B2E]">
               <div className="pb-2 mb-1.5 border-b border-slate-100">
                 <select
                   value={selectedCustomerId}
@@ -1191,7 +1204,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                           <button
                             onClick={() => updateCartQty(item.product.id, -1)}
                             title={`Diminuer la quantité de ${item.product.name}`}
-                            className="w-4 h-4 rounded bg-slate-100 hover:bg-slate-200 flex items-center justify-center"
+                            className="w-4 h-4 rounded bg-slate-100 dark:bg-[#1D2D49] hover:bg-slate-200 dark:hover:bg-[#243656] flex items-center justify-center"
                           >
                             <Minus className="w-2.5 h-2.5" />
                           </button>
@@ -1199,12 +1212,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                           <button
                             onClick={() => updateCartQty(item.product.id, 1)}
                             title={`Augmenter la quantité de ${item.product.name}`}
-                            className="w-4 h-4 rounded bg-slate-100 hover:bg-slate-200 flex items-center justify-center"
+                            className="w-4 h-4 rounded bg-slate-100 dark:bg-[#1D2D49] hover:bg-slate-200 dark:hover:bg-[#243656] flex items-center justify-center"
                           >
                             <Plus className="w-2.5 h-2.5" />
                           </button>
                         </div>
-                        <span className="col-span-3 text-right font-bold tabular-nums text-[#071F49]">
+                        <span className="col-span-3 text-right font-bold tabular-nums text-[#071F49] dark:text-slate-100">
                           {formatCurrency(item.product.sale_price * item.quantity, currency)}
                         </span>
                       </div>
@@ -1241,7 +1254,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                     onClick={() => setConfirmClearCart(true)}
                     disabled={cart.length === 0}
                     title="Vider le panier rapide"
-                    className="flex items-center justify-center gap-1 rounded-xl bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-[#071F49] py-2 text-[11px] font-bold transition-colors"
+                    className="flex items-center justify-center gap-1 rounded-xl bg-slate-200 dark:bg-[#1D2D49] hover:bg-slate-300 dark:hover:bg-[#243656] disabled:opacity-50 text-[#071F49] dark:text-slate-100 py-2 text-[11px] font-bold transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Annuler

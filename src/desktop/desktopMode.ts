@@ -29,6 +29,15 @@ export interface PosTechDesktopBridge {
   verifyPassword: (password: string, storedHash: string) => Promise<boolean>;
   createBackup: (customPath?: boolean) => Promise<{ ok: boolean; filePath?: string; canceled?: boolean; error?: string }>;
   openDataFolder: () => Promise<boolean>;
+  searchProductImages?: (query: string) => Promise<Array<{
+    id: string;
+    title: string;
+    imageUrl: string;
+    thumbnailUrl: string;
+    sourceLabel: string;
+    pageUrl?: string;
+  }>>;
+  fetchImageDataUrl?: (url: string) => Promise<{ ok: boolean; dataUrl?: string; error?: string }>;
 }
 
 declare global {

@@ -13,4 +13,6 @@ contextBridge.exposeInMainWorld('posTechDesktop', {
   createBackup: (promptSaveDialog) =>
     ipcRenderer.invoke('pos-tech:create-backup', Boolean(promptSaveDialog)),
   openDataFolder: () => ipcRenderer.invoke('pos-tech:open-data-folder'),
+  searchProductImages: (query) => ipcRenderer.invoke('pos-tech:search-product-images', query),
+  fetchImageDataUrl: (url) => ipcRenderer.invoke('pos-tech:fetch-image-data-url', url),
 });

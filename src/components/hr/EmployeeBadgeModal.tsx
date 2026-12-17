@@ -1362,8 +1362,8 @@ export const EmployeeBadgeModal: React.FC<EmployeeBadgeModalProps> = ({
         <div className="bg-slate-100/90 border border-slate-200 rounded-2xl p-5 flex flex-wrap items-start justify-center gap-6 overflow-x-auto">
           {/* FRONT CARD */}
           {orientation === 'vertical' ? (
-            <div className="w-[246px] h-[388px] rounded-2xl bg-white border border-slate-200 shadow-lg overflow-hidden flex flex-col shrink-0">
-              <div className="bg-gradient-to-br from-[#071F49] to-[#0D3270] text-white px-4 pt-3 pb-3 text-center">
+            <div className="no-dark-surface w-[246px] h-[388px] rounded-2xl bg-white border border-slate-200 shadow-lg overflow-hidden flex flex-col shrink-0">
+              <div className="navy-panel-gradient text-white px-4 pt-3 pb-3 text-center">
                 <div className="w-11 h-1.5 rounded-full bg-white/30 mx-auto mb-2.5" />
                 <div className="flex items-center gap-2.5 text-left">
                   {tenant?.logo_url ? (
@@ -1389,7 +1389,7 @@ export const EmployeeBadgeModal: React.FC<EmployeeBadgeModalProps> = ({
                 </span>
               </div>
 
-              <div className="h-1 bg-gradient-to-r from-[#0875F9] to-[#38BDF8] shrink-0" />
+              <div className="h-1 blue-accent-bar shrink-0" />
 
               <div className="flex-1 px-4 pt-3 pb-2 flex flex-col items-center text-center">
                 <div className="w-20 h-20 rounded-2xl border-2 border-[#0875F9] p-0.5 bg-slate-50 overflow-hidden mb-2 flex items-center justify-center">
@@ -1485,8 +1485,8 @@ export const EmployeeBadgeModal: React.FC<EmployeeBadgeModalProps> = ({
               </div>
             </div>
           ) : (
-            <div className="w-[388px] h-[246px] rounded-2xl bg-white border border-slate-200 shadow-lg overflow-hidden flex flex-col shrink-0">
-              <div className="bg-gradient-to-r from-[#071F49] to-[#0D3270] text-white px-4 py-2.5 flex items-center justify-between gap-2">
+            <div className="no-dark-surface w-[388px] h-[246px] rounded-2xl bg-white border border-slate-200 shadow-lg overflow-hidden flex flex-col shrink-0">
+              <div className="navy-panel-gradient text-white px-4 py-2.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   {tenant?.logo_url ? (
                     <img
@@ -1517,7 +1517,7 @@ export const EmployeeBadgeModal: React.FC<EmployeeBadgeModalProps> = ({
                 </div>
               </div>
 
-              <div className="h-1 bg-gradient-to-r from-[#0875F9] to-[#38BDF8] shrink-0" />
+              <div className="h-1 blue-accent-bar shrink-0" />
 
               <div className="flex-1 px-4 py-3 flex items-center gap-3.5">
                 <div className="flex flex-col items-center shrink-0">
@@ -1611,11 +1611,11 @@ export const EmployeeBadgeModal: React.FC<EmployeeBadgeModalProps> = ({
           {/* BACK CARD */}
           {includeBack && (
             <div
-              className={`rounded-2xl bg-white border border-slate-200 shadow-lg overflow-hidden flex flex-col shrink-0 ${
+              className={`no-dark-surface rounded-2xl bg-white border border-slate-200 shadow-lg overflow-hidden flex flex-col shrink-0 ${
                 orientation === 'vertical' ? 'w-[246px] h-[388px]' : 'w-[388px] h-[246px]'
               }`}
             >
-              <div className="bg-gradient-to-r from-[#071F49] to-[#0D3270] text-white px-4 py-2 flex items-center justify-between text-[10px] font-extrabold tracking-wide">
+              <div className="navy-panel-gradient text-white px-4 py-2 flex items-center justify-between text-[10px] font-extrabold tracking-wide">
                 <span className="flex items-center gap-1.5 truncate">
                   <ShieldCheck className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
                   {companyName} · VERSO

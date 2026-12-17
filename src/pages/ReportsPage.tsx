@@ -18,6 +18,7 @@ import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContaine
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../offline/dexieDb';
 import { useTenant } from '../contexts/TenantContext';
+import { useTheme } from '../contexts/ThemeContext';
 import {
   computeBiReportData,
   exportAccountingJournalCsv,
@@ -40,6 +41,7 @@ const PERIOD_NAMES: Record<ReportPeriod, string> = {
 
 export const ReportsPage: React.FC = () => {
   const { activeTenant, activeTenantId, settings } = useTenant();
+  const { isDark } = useTheme();
   const [period, setPeriod] = useState<ReportPeriod>('monthly');
   const [biTab, setBiTab] = useState<BiTab>('pnl');
   const [customFrom, setCustomFrom] = useState(() => {
@@ -459,12 +461,17 @@ export const ReportsPage: React.FC = () => {
             <div className="h-[310px]">
               <ResponsiveContainer width="100%" height={310}>
                 <BarChart data={chartSeries}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#64748B' }} />
-                  <YAxis tick={{ fontSize: 11, fill: '#64748B' }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#24334D' : '#E2E8F0'} vertical={false} />
+                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: isDark ? '#94A3B8' : '#64748B' }} />
+                  <YAxis tick={{ fontSize: 11, fill: isDark ? '#94A3B8' : '#64748B' }} />
                   <Tooltip
                     formatter={(value) => formatCurrency(Number(value), currency)}
-                    contentStyle={{ borderRadius: '12px', border: '1px solid #E2E8F0' }}
+                    contentStyle={{
+                      backgroundColor: isDark ? '#111B2E' : '#FFFFFF',
+                      color: isDark ? '#F1F5F9' : '#071F49',
+                      borderRadius: '12px',
+                      border: `1px solid ${isDark ? '#24334D' : '#E2E8F0'}`,
+                    }}
                   />
                   <Bar dataKey="Ventes" fill="#0875F9" radius={[6, 6, 0, 0]} />
                   <Bar dataKey="Marge" fill="#10B981" radius={[6, 6, 0, 0]} />
@@ -837,12 +844,17 @@ export const ReportsPage: React.FC = () => {
             <div className="h-[260px]">
               <ResponsiveContainer width="100%" height={260}>
                 <BarChart data={biData.hourlySales}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#64748B' }} />
-                  <YAxis tick={{ fontSize: 11, fill: '#64748B' }} />
+                  <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#24334D' : '#E2E8F0'} vertical={false} />
+                  <XAxis dataKey="label" tick={{ fontSize: 10, fill: isDark ? '#94A3B8' : '#64748B' }} />
+                  <YAxis tick={{ fontSize: 11, fill: isDark ? '#94A3B8' : '#64748B' }} />
                   <Tooltip
                     formatter={(value) => [formatCurrency(Number(value), currency), 'CA horaire']}
-                    contentStyle={{ borderRadius: '12px', border: '1px solid #E2E8F0' }}
+                    contentStyle={{
+                      backgroundColor: isDark ? '#111B2E' : '#FFFFFF',
+                      color: isDark ? '#F1F5F9' : '#071F49',
+                      borderRadius: '12px',
+                      border: `1px solid ${isDark ? '#24334D' : '#E2E8F0'}`,
+                    }}
                   />
                   <Bar dataKey="revenue" fill="#0875F9" radius={[5, 5, 0, 0]} />
                 </BarChart>

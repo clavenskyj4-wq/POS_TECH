@@ -410,7 +410,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
 
       <main className="flex-1">
         {/* SECTION B — HERO SECTION */}
-        <section className="relative overflow-hidden bg-gradient-to-b from-[#071B3B] via-[#0A2552] to-[#0D316B] text-white pt-14 pb-20 lg:pt-20 lg:pb-24">
+        <section className="relative overflow-hidden navy-hero-gradient text-white pt-14 pb-20 lg:pt-20 lg:pb-24">
           <div
             className="pointer-events-none absolute inset-0"
             style={{
@@ -733,7 +733,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
                 ))}
               </div>
 
-              <div className="mt-8 rounded-2xl bg-gradient-to-r from-[#071B3B] to-[#0866E9] text-white px-6 py-5 text-center">
+              <div className="mt-8 rounded-2xl navy-cta-gradient text-white px-6 py-5 text-center">
                 <p className="text-base sm:text-lg font-extrabold tracking-tight">
                   {t.about.sovereigntyQuote}
                 </p>
@@ -1267,7 +1267,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
         </section>
 
         {/* SECTION K — APPEL À L'ACTION */}
-        <section className="py-20 bg-gradient-to-r from-[#071B3B] via-[#0A2B66] to-[#0866E9] text-white">
+        <section className="py-20 navy-cta-gradient text-white">
           <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-6">
             <h2 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-balance">
               {t.cta.title}

@@ -109,7 +109,7 @@ export const ProductImage: React.FC<ProductImageProps> = ({
   if (src && !imgError) {
     return (
       <div
-        className={`relative aspect-square overflow-hidden rounded-xl bg-white border border-slate-200/80 flex items-center justify-center shrink-0 ${className}`}
+        className={`relative aspect-square overflow-hidden rounded-xl bg-white dark:bg-[#16233A] border border-slate-200/80 dark:border-slate-700 flex items-center justify-center shrink-0 ${className}`}
       >
         <img
           src={src}
@@ -126,7 +126,7 @@ export const ProductImage: React.FC<ProductImageProps> = ({
   if (svgGraphic) {
     return (
       <div
-        className={`relative aspect-square overflow-hidden rounded-xl bg-white border border-slate-200/80 flex items-center justify-center shrink-0 ${className}`}
+        className={`relative aspect-square overflow-hidden rounded-xl bg-white dark:bg-[#16233A] border border-slate-200/80 dark:border-slate-700 flex items-center justify-center shrink-0 ${className}`}
       >
         {svgGraphic}
       </div>
@@ -135,7 +135,7 @@ export const ProductImage: React.FC<ProductImageProps> = ({
 
   return (
     <div
-      className={`aspect-square rounded-xl bg-white border border-slate-200/80 text-slate-300 flex items-center justify-center shrink-0 ${className}`}
+      className={`aspect-square rounded-xl bg-white dark:bg-[#16233A] border border-slate-200/80 dark:border-slate-700 text-slate-300 dark:text-slate-600 flex items-center justify-center shrink-0 ${className}`}
     >
       <Package className="w-1/2 h-1/2" />
     </div>

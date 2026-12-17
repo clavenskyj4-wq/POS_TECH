@@ -84,9 +84,9 @@ export const TerminalLockModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-[90] bg-[#071F49]/95 backdrop-blur-md flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
-        <div className="bg-gradient-to-br from-[#071F49] to-[#0B2C66] text-white px-6 py-5 flex items-center justify-between">
+    <div className="app-theme-scope fixed inset-0 z-[90] bg-[#071F49]/95 dark:bg-[#060B16]/95 backdrop-blur-md flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-white dark:bg-[#111B2E] rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 overflow-hidden">
+        <div className="navy-panel-gradient text-white px-6 py-5 flex items-center justify-between">
           <div className="flex items-center gap-3 min-w-0">
             <div className="w-11 h-11 rounded-2xl bg-[#0875F9]/25 border border-white/15 flex items-center justify-center shrink-0">
               <Lock className="w-5 h-5 text-[#38BDF8]" />

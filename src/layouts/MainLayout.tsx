@@ -42,12 +42,15 @@ import {
   BadgePercent,
   IdCard,
   HardDrive,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../offline/dexieDb';
 import { useTenant } from '../contexts/TenantContext';
 import { ROLE_BADGE_LABELS, useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
+import { useTheme } from '../contexts/ThemeContext';
 import { getSupabaseClient } from '../database/supabaseClient';
 import { PWAInstallButton } from '../components/common/PWAInstallButton';
 import { Modal } from '../components/common/Modal';
@@ -141,6 +144,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   } = useTenant();
   const { user, activeRole, isPlatformOwner, hasPermission, signOut, lockTerminal } = useAuth();
   const { showToast } = useToast();
+  const { isDark, toggleTheme } = useTheme();
   const [scanningAlerts, setScanningAlerts] = useState(false);
 
   const desktopMode = isDesktopEdition();
@@ -404,15 +408,15 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
     return (
       <div
-        className={`flex flex-col h-full text-[#071F49] select-none ${
+        className={`flex flex-col h-full text-[#071F49] dark:text-slate-100 select-none ${
           isMobile
-            ? 'bg-white/95 backdrop-blur-xl border-r border-slate-200/80 shadow-2xl'
-            : 'bg-transparent border-r border-slate-200/80'
+            ? 'bg-white/95 dark:bg-[#111B2E]/95 backdrop-blur-xl border-r border-slate-200/80 dark:border-slate-800 shadow-2xl'
+            : 'bg-transparent border-r border-slate-200/80 dark:border-slate-800/90'
         }`}
       >
         {/* Brand Header with Company Logo & Collapse Toggle */}
         <div
-          className={`py-4 flex items-center border-b border-slate-200/80 shrink-0 ${
+          className={`py-4 flex items-center border-b border-slate-200/80 dark:border-slate-800/90 shrink-0 ${
             collapsed ? 'px-2 flex-col gap-2.5' : 'px-4 justify-between gap-2'
           }`}
         >
@@ -451,7 +455,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
               onClick={toggleSidebarCollapsed}
               title={collapsed ? 'Déplier le menu' : 'Réduire le menu'}
               aria-label={collapsed ? 'Déplier le menu' : 'Réduire le menu'}
-              className="p-1.5 rounded-lg bg-white/75 hover:bg-white border border-slate-200/80 text-[#071F49] hover:text-[#0875F9] transition-colors shrink-0"
+              className="p-1.5 rounded-lg bg-white/75 dark:bg-[#16233A] hover:bg-white dark:hover:bg-[#1D2D49] border border-slate-200/80 dark:border-slate-700 text-[#071F49] dark:text-slate-200 hover:text-[#0875F9] dark:hover:text-[#38BDF8] transition-colors shrink-0"
             >
               {collapsed ? (
                 <PanelLeftOpen className="w-4 h-4" />
@@ -480,7 +484,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 } ${
                   active
                     ? 'bg-[#0875F9] text-white shadow-md shadow-blue-500/20 font-semibold'
-                    : 'text-[#071F49]/85 hover:bg-white/80 hover:text-[#0875F9]'
+                    : 'text-[#071F49]/85 dark:text-slate-300 hover:bg-white/80 dark:hover:bg-[#16233A] hover:text-[#0875F9] dark:hover:text-[#38BDF8]'
                 }`}
               >
                 <Icon className="w-[18px] h-[18px] shrink-0" />
@@ -563,7 +567,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   };
 
   return (
-    <div className="min-h-screen flex bg-[#F3F6FB] text-[#071F49] overflow-x-clip">
+    <div className="app-theme-scope min-h-screen flex bg-[#F3F6FB] dark:bg-[#0B1220] text-[#071F49] dark:text-slate-100 overflow-x-clip transition-colors duration-200">
       {/* Desktop Transparent Sidebar */}
       <aside
         className={`hidden lg:block shrink-0 sticky top-0 h-screen z-30 bg-transparent transition-all duration-200 ${
@@ -594,12 +598,12 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
-        <header className="sticky top-0 z-20 h-16 bg-white border-b border-slate-200/80 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-2.5">
+        <header className="sticky top-0 z-20 h-16 bg-white dark:bg-[#111B2E] border-b border-slate-200/80 dark:border-slate-800 px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-2.5 transition-colors duration-200">
           <div className="flex items-center gap-2 sm:gap-2.5 flex-1 min-w-0">
             <button
               onClick={() => setMobileMenuOpen(true)}
               title="Ouvrir le menu de navigation"
-              className="lg:hidden p-2 rounded-xl border border-slate-200 text-[#071F49] hover:bg-slate-50 shrink-0"
+              className="lg:hidden p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-[#071F49] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1D2D49] shrink-0"
               aria-label="Ouvrir le menu"
             >
               <Menu className="w-5 h-5" />
@@ -819,12 +823,29 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 type="button"
                 onClick={() => lockTerminal()}
                 title="Verrouiller le poste ou changer de caissier par PIN sans perdre votre panier"
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-blue-50 border border-slate-200 text-xs font-bold text-[#071F49] transition-colors whitespace-nowrap shrink-0"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#1D2D49] hover:bg-blue-50 dark:hover:bg-[#243656] border border-slate-200 dark:border-slate-700 text-xs font-bold text-[#071F49] dark:text-slate-100 transition-colors whitespace-nowrap shrink-0"
               >
-                <Lock className="w-3.5 h-3.5 text-[#0875F9]" />
+                <Lock className="w-3.5 h-3.5 text-[#0875F9] dark:text-[#38BDF8]" />
                 <span className="hidden 2xl:inline">Verrouiller / Caissier</span>
               </button>
             )}
+
+            {/* Light / Dark Mode Toggle Button */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={isDark ? 'Passer en mode clair' : 'Passer en mode sombre'}
+              aria-label={isDark ? 'Passer en mode clair' : 'Passer en mode sombre'}
+              aria-pressed={isDark}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#1D2D49] hover:bg-slate-200/80 dark:hover:bg-[#243656] border border-slate-200 dark:border-slate-700 text-xs font-bold text-[#071F49] dark:text-slate-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              {isDark ? (
+                <Sun className="w-4 h-4 text-amber-400 shrink-0" />
+              ) : (
+                <Moon className="w-4 h-4 text-[#0875F9] shrink-0" />
+              )}
+              <span className="hidden 2xl:inline">{isDark ? 'Mode clair' : 'Mode sombre'}</span>
+            </button>
 
             {!desktopMode && <PWAInstallButton />}
 
@@ -985,6 +1006,24 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                       <UserCircle2 className="w-4 h-4 text-[#0875F9]" />
                       Mon Profil &amp; Photo
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleTheme();
+                        setProfileMenuOpen(false);
+                      }}
+                      title={isDark ? 'Passer en mode clair' : 'Passer en mode sombre'}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-semibold text-[#071F49] dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-[#1D2D49]"
+                    >
+                      <span className="flex items-center gap-2">
+                        {isDark ? (
+                          <Sun className="w-4 h-4 text-amber-400" />
+                        ) : (
+                          <Moon className="w-4 h-4 text-[#0875F9]" />
+                        )}
+                        {isDark ? 'Passer en mode clair' : 'Passer en mode sombre'}
+                      </span>
+                    </button>
                     {!desktopMode && (
                       <button
                         onClick={() => {
@@ -1133,7 +1172,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
       {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Navigation mobile rapide"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-4px_20px_rgba(7,31,73,0.06)]"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-[#111B2E]/95 backdrop-blur-md border-t border-slate-200/90 dark:border-slate-800 shadow-[0_-4px_20px_rgba(7,31,73,0.06)] dark:shadow-[0_-4px_20px_rgba(0,0,0,0.35)]"
       >
         <div className="grid grid-flow-col auto-cols-fr h-16 px-1">
           {visibleMobileNavItems.map((item) => {

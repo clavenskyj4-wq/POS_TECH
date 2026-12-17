@@ -443,7 +443,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
         {/* Receipt Preview */}
         <div className="flex justify-center bg-slate-100 p-4 rounded-xl border border-slate-200 overflow-x-auto">
           {paperFormat === 'a4' ? (
-            <div className="bg-white text-[#0f172a] shadow-md border border-slate-300 rounded-xl w-full max-w-[660px] p-6 space-y-4 text-xs">
+            <div className="no-dark-surface bg-white text-[#0f172a] shadow-md border border-slate-300 rounded-xl w-full max-w-[660px] p-6 space-y-4 text-xs">
               <div className="bg-[#071F49] text-white rounded-xl p-4 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
                   {tenant.logo_url && (
@@ -582,7 +582,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
           ) : (
             <div
               id="thermal-receipt-print"
-              className={`bg-white text-black shadow-md border border-slate-300 p-4 font-mono text-[11px] leading-snug ${
+              className={`no-dark-surface bg-white text-black shadow-md border border-slate-300 p-4 font-mono text-[11px] leading-snug ${
                 paperFormat === '58mm' ? 'w-[220px] receipt-58mm' : 'w-[302px] receipt-80mm'
               }`}
             >

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Ban, LogOut, Receipt, X } from 'lucide-react';
 import { ensureSeeded } from './offline/seedLocalData';
+import { ThemeProvider } from './contexts/ThemeContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { TenantProvider, getInitialTenantId, useTenant } from './contexts/TenantContext';
 import { AuthProvider, getInitialUserId, ROLE_BADGE_LABELS, useAuth } from './contexts/AuthContext';
@@ -183,8 +184,8 @@ const AppContent: React.FC<AppContentProps> = ({ desktopSetupDone, onDesktopSetu
 
     if (user?.is_suspended && !isPlatformOwner) {
       return (
-        <div className="min-h-screen bg-[#F3F6FB] flex items-center justify-center p-4">
-          <div className="max-w-md w-full bg-white rounded-3xl border border-red-200 p-8 text-center shadow-sm space-y-5">
+        <div className="app-theme-scope min-h-screen bg-[#F3F6FB] dark:bg-[#0B1220] flex items-center justify-center p-4">
+          <div className="max-w-md w-full bg-white dark:bg-[#111B2E] rounded-3xl border border-red-200 dark:border-red-900/50 p-8 text-center shadow-sm space-y-5">
             <div className="w-14 h-14 rounded-2xl bg-red-50 text-[#EF4444] flex items-center justify-center mx-auto">
               <Ban className="w-7 h-7" />
             </div>
@@ -240,7 +241,7 @@ const AppContent: React.FC<AppContentProps> = ({ desktopSetupDone, onDesktopSetu
     // 5. Strict Isolation Gate for new accounts: Blank onboarding + Plan selection + Super Admin approval
     if (isTenantLoading) {
       return (
-        <div className="min-h-screen bg-[#F3F6FB] flex flex-col items-center justify-center text-[#071F49] p-4">
+        <div className="app-theme-scope min-h-screen bg-[#F3F6FB] dark:bg-[#0B1220] flex flex-col items-center justify-center text-[#071F49] dark:text-slate-100 p-4">
           <BrandLoader size="md" label="Chargement de votre espace sécurisé..." />
         </div>
       );
@@ -404,25 +405,27 @@ export default function App() {
   }
 
   return (
-    <ToastProvider>
-      <TenantProvider
-        activeUserId={activeUserId}
-        activeTenantId={activeTenantId}
-        setActiveTenantId={setActiveTenantId}
-      >
-        <AuthProvider
-          activeTenantId={activeTenantId}
+    <ThemeProvider>
+      <ToastProvider>
+        <TenantProvider
           activeUserId={activeUserId}
-          setActiveUserId={setActiveUserId}
+          activeTenantId={activeTenantId}
+          setActiveTenantId={setActiveTenantId}
         >
-          <DraftProvider activeTenantId={activeTenantId}>
-            <AppContent
-              desktopSetupDone={desktopSetupDone}
-              onDesktopSetupComplete={() => setDesktopSetupDone(true)}
-            />
-          </DraftProvider>
-        </AuthProvider>
-      </TenantProvider>
-    </ToastProvider>
+          <AuthProvider
+            activeTenantId={activeTenantId}
+            activeUserId={activeUserId}
+            setActiveUserId={setActiveUserId}
+          >
+            <DraftProvider activeTenantId={activeTenantId}>
+              <AppContent
+                desktopSetupDone={desktopSetupDone}
+                onDesktopSetupComplete={() => setDesktopSetupDone(true)}
+              />
+            </DraftProvider>
+          </AuthProvider>
+        </TenantProvider>
+      </ToastProvider>
+    </ThemeProvider>
   );
 }

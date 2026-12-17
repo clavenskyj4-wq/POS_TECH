@@ -473,7 +473,7 @@ export const PurchasesPage: React.FC = () => {
 
       {forecastOpen && (
         <div className="bg-white rounded-2xl border border-[#0875F9]/30 shadow-xs overflow-hidden">
-          <div className="p-4 sm:p-5 bg-gradient-to-r from-[#071F49] to-[#0B2D69] text-white flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="p-4 sm:p-5 navy-panel-gradient text-white flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div>
               <h2 className="text-sm font-extrabold flex items-center gap-2">
                 <Sparkles className="w-4 h-4 text-[#FBBF24]" />

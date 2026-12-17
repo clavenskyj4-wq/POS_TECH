@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Search,
@@ -42,6 +42,7 @@ import { formatCurrency, formatDate, generateUuid } from '../utils/formatters';
 import {
   STANDARD_PRODUCT_IMG_SIZE,
   standardizeProductImageToWebP,
+  standardizeOnlineProductHitToWebP,
   searchOnlineProductImages,
   uploadProductImageToSupabaseStorage,
   type OnlineProductImageHit,
@@ -102,6 +103,8 @@ export const ProductsPage: React.FC = () => {
   const [imageSearchBusy, setImageSearchBusy] = useState(false);
   const [imageSearchResults, setImageSearchResults] = useState<OnlineProductImageHit[]>([]);
   const [imageSearchDone, setImageSearchDone] = useState(false);
+  const [selectingHitId, setSelectingHitId] = useState<string | null>(null);
+  const searchReqRef = useRef(0);
   const [imageProcessing, setImageProcessing] = useState(false);
   const [storageStatusNotice, setStorageStatusNotice] = useState<string | null>(null);
   const [pendingWebpBlob, setPendingWebpBlob] = useState<Blob | null>(null);
@@ -302,8 +305,14 @@ export const ProductsPage: React.FC = () => {
       imageMode: mode,
       form: prev?.form || EMPTY_PRODUCT_FORM,
     }));
-    if (mode === 'search' && !imageSearchQuery && form.name.trim()) {
-      setImageSearchQuery(form.name.trim());
+    if (mode === 'search') {
+      const candidate = (imageSearchQuery || form.name || form.barcode).trim();
+      if (candidate.length >= 2) {
+        setImageSearchQuery(candidate);
+        if (!imageSearchDone && !imageSearchBusy) {
+          void runOnlineImageSearch(candidate);
+        }
+      }
     }
   };
 
@@ -416,35 +425,46 @@ export const ProductsPage: React.FC = () => {
     }
   };
 
-  const handleSearchOnlineImages = async () => {
-    const q = (imageSearchQuery || form.name).trim();
+  const runOnlineImageSearch = async (rawQuery: string) => {
+    const q = rawQuery.trim();
     if (q.length < 2) {
       showToast('Mot-clé requis', 'Saisissez au moins 2 caractères pour rechercher une image produit.', 'warning');
       return;
     }
+    const reqId = ++searchReqRef.current;
     setImageSearchQuery(q);
     setImageSearchBusy(true);
     setImageSearchDone(false);
     try {
       const hits = await searchOnlineProductImages(q);
+      if (reqId !== searchReqRef.current) return;
       setImageSearchResults(hits);
       setImageSearchDone(true);
     } catch {
-      showToast('Recherche indisponible', 'Impossible de joindre le catalogue d’images en ligne.', 'warning');
+      if (reqId !== searchReqRef.current) return;
+      showToast('Recherche indisponible', 'Impossible de joindre les sources d’images en ligne.', 'warning');
     } finally {
-      setImageSearchBusy(false);
+      if (reqId === searchReqRef.current) {
+        setImageSearchBusy(false);
+      }
     }
   };
 
+  const handleSearchOnlineImages = async () => {
+    const q = (imageSearchQuery || form.name || form.barcode).trim();
+    await runOnlineImageSearch(q);
+  };
+
   const handleSelectOnlineHit = async (hit: OnlineProductImageHit) => {
+    setSelectingHitId(hit.id);
     setImageProcessing(true);
     setStorageStatusNotice(null);
     try {
-      const std = await standardizeProductImageToWebP(hit.imageUrl, STANDARD_PRODUCT_IMG_SIZE);
+      const std = await standardizeOnlineProductHitToWebP(hit, STANDARD_PRODUCT_IMG_SIZE);
       setPendingWebpBlob(std.blob);
       updateForm({ image_url: std.dataUrl });
       setStorageStatusNotice(
-        `Image « ${hit.title} » convertie en ${std.width}×${std.height} px WebP (#FFFFFF). Envoi vers Supabase Storage à la sauvegarde.`
+        `Image « ${hit.title} » convertie en ${std.width}×${std.height} px WebP (#FFFFFF).`
       );
       showToast('Image importée', `${hit.sourceLabel} · 600×600 WebP prêt`, 'success');
     } catch (err) {
@@ -454,6 +474,7 @@ export const ProductsPage: React.FC = () => {
         'warning'
       );
     } finally {
+      setSelectingHitId(null);
       setImageProcessing(false);
     }
   };
@@ -1300,7 +1321,7 @@ export const ProductsPage: React.FC = () => {
                       <div className="flex gap-2">
                         <input
                           type="text"
-                          placeholder="Nom du produit ou code-barres (ex : Coca-Cola, Lait, Riz...)"
+                          placeholder="Nom, marque ou code-barres (ex : Doliprane, Nursie, CeraVe...)"
                           value={imageSearchQuery}
                           onChange={(e) => setImageSearchQuery(e.target.value)}
                           onKeyDown={(e) => {
@@ -1315,7 +1336,7 @@ export const ProductsPage: React.FC = () => {
                           type="button"
                           disabled={imageSearchBusy}
                           onClick={handleSearchOnlineImages}
-                          title="Rechercher des images produits en ligne"
+                          title="Rechercher des images produits sur plusieurs sites en ligne"
                           className="px-3 py-2 rounded-xl bg-[#0875F9] hover:bg-[#0662D4] text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap disabled:opacity-60"
                         >
                           {imageSearchBusy ? <BrandLoader size="xs" /> : <Search className="w-3.5 h-3.5" />}
@@ -1323,39 +1344,94 @@ export const ProductsPage: React.FC = () => {
                         </button>
                       </div>
 
-                      {imageSearchResults.length > 0 && (
-                        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-52 overflow-y-auto p-1.5 bg-white rounded-xl border border-slate-200">
-                          {imageSearchResults.map((hit) => (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-500">
+                        <span>Sources : Web &amp; Pharmacies, Open Food / Beauty / Products Facts, Wikipédia</span>
+                        <div className="flex items-center gap-1.5">
+                          {form.name.trim().length >= 2 && form.name.trim() !== imageSearchQuery.trim() && (
                             <button
-                              key={hit.id}
                               type="button"
-                              disabled={imageProcessing}
-                              onClick={() => handleSelectOnlineHit(hit)}
-                              title={`Importer « ${hit.title} » (${hit.sourceLabel})`}
-                              className="group relative rounded-lg border border-slate-200 hover:border-[#0875F9] bg-white p-1.5 flex flex-col items-center text-left transition-all"
+                              onClick={() => void runOnlineImageSearch(form.name.trim())}
+                              className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[#071F49] font-semibold transition-colors"
                             >
-                              <div className="w-full aspect-square bg-white rounded-md overflow-hidden flex items-center justify-center">
-                                <img
-                                  src={hit.thumbnailUrl}
-                                  alt={hit.title}
-                                  referrerPolicy="no-referrer"
-                                  className="w-full h-full object-contain group-hover:scale-105 transition-transform"
-                                />
-                              </div>
-                              <p className="w-full truncate text-[10px] font-semibold text-[#071F49] mt-1">
-                                {hit.title}
-                              </p>
-                              <span className="w-full truncate text-[9px] text-slate-400">
-                                {hit.sourceLabel}
-                              </span>
+                              Nom du produit
                             </button>
+                          )}
+                          {form.barcode.trim().length >= 8 && form.barcode.trim() !== imageSearchQuery.trim() && (
+                            <button
+                              type="button"
+                              onClick={() => void runOnlineImageSearch(form.barcode.trim())}
+                              className="px-2 py-0.5 rounded bg-slate-100 hover:bg-slate-200 text-[#071F49] font-semibold transition-colors"
+                            >
+                              Code-barres
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {imageSearchBusy && (
+                        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 p-1.5 bg-white rounded-xl border border-slate-200">
+                          {Array.from({ length: 8 }).map((_, idx) => (
+                            <div
+                              key={idx}
+                              className="rounded-lg border border-slate-100 p-1.5 space-y-1.5 animate-pulse"
+                            >
+                              <div className="w-full aspect-square rounded-md bg-slate-100" />
+                              <div className="h-2.5 w-4/5 rounded bg-slate-100" />
+                              <div className="h-2 w-1/2 rounded bg-slate-100" />
+                            </div>
                           ))}
                         </div>
                       )}
 
-                      {imageSearchDone && imageSearchResults.length === 0 && (
+                      {!imageSearchBusy && imageSearchResults.length > 0 && (
+                        <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-60 overflow-y-auto p-1.5 bg-white rounded-xl border border-slate-200">
+                          {imageSearchResults.map((hit) => {
+                            const isSelecting = selectingHitId === hit.id;
+                            return (
+                              <button
+                                key={hit.id}
+                                type="button"
+                                disabled={imageProcessing}
+                                onClick={() => handleSelectOnlineHit(hit)}
+                                title={`Importer « ${hit.title} » (${hit.sourceLabel})`}
+                                className="group relative rounded-lg border border-slate-200 hover:border-[#0875F9] bg-white p-1.5 flex flex-col items-center text-left transition-all"
+                              >
+                                <div className="relative w-full aspect-square bg-white rounded-md overflow-hidden flex items-center justify-center">
+                                  <img
+                                    src={hit.thumbnailUrl}
+                                    alt={hit.title}
+                                    loading="lazy"
+                                    referrerPolicy="no-referrer"
+                                    onError={(e) => {
+                                      const img = e.currentTarget;
+                                      if (img.dataset.fb !== '1' && hit.imageUrl && hit.imageUrl !== hit.thumbnailUrl) {
+                                        img.dataset.fb = '1';
+                                        img.src = hit.imageUrl;
+                                      }
+                                    }}
+                                    className="w-full h-full object-contain group-hover:scale-105 transition-transform"
+                                  />
+                                  {isSelecting && (
+                                    <div className="absolute inset-0 bg-white/85 flex items-center justify-center">
+                                      <BrandLoader size="xs" />
+                                    </div>
+                                  )}
+                                </div>
+                                <p className="w-full truncate text-[10px] font-semibold text-[#071F49] mt-1">
+                                  {hit.title}
+                                </p>
+                                <span className="w-full truncate text-[9px] text-slate-400">
+                                  {hit.sourceLabel}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {!imageSearchBusy && imageSearchDone && imageSearchResults.length === 0 && (
                         <p className="text-[11px] text-slate-500 bg-white border border-slate-200 rounded-lg px-3 py-2">
-                          Aucun résultat trouvé pour « {imageSearchQuery} ». Essayez un terme plus général ou une marque.
+                          Aucun résultat trouvé pour « {imageSearchQuery} ». Essayez un terme plus court ou la marque.
                         </p>
                       )}
                     </div>
