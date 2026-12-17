@@ -253,7 +253,7 @@ export function downloadProductImportTemplate(options: {
     ['SKU', 'Non', 'Référence interne (générée automatiquement si vide)', 'PROD-RIZ-5KG'],
     ['Code-barres', 'Non', 'EAN-13 ou code fournisseur (généré automatiquement si vide)', '2001234567893'],
     ["Prix d'achat *", 'Oui', 'Nombre >= 0', '450'],
-    ['Prix de vente *', 'Oui', 'Nombre > 0', '625'],
+    ['Prix de vente *', 'Oui', 'Nombre >= 0', '625'],
     ['Stock initial', 'Non', 'Entier >= 0 (défaut 0). Crée un lot de stock si > 0', '40'],
     ['Seuil minimum', 'Non', 'Entier >= 0 (défaut entreprise)', '10'],
     ['Unité', 'Non', 'unité, boîte, kg, litre, carton... (défaut : unité)', 'sac'],
@@ -342,8 +342,8 @@ export async function parseProductImportFile(params: {
     if (parsedBuy === null || parsedBuy < 0) {
       errors.push("Prix d'achat invalide (>= 0)");
     }
-    if (parsedSell === null || parsedSell <= 0) {
-      errors.push('Prix de vente invalide (> 0)');
+    if (parsedSell === null || parsedSell < 0) {
+      errors.push('Prix de vente invalide (>= 0)');
     }
 
     const rawStock = parseNumberValue(record.stockQty);
@@ -369,7 +369,9 @@ export async function parseProductImportFile(params: {
       sku = generateSKU('PROD', autoSkuCounter++);
     }
     if (!barcode) {
-      barcode = generateEAN13();
+      do {
+        barcode = generateEAN13();
+      } while (seenBarcodesInFile.has(barcode.toLowerCase()));
     }
 
     const skuLower = sku.toLowerCase();
@@ -449,8 +451,43 @@ export async function executeProductImport(params: {
   let createdSuppliers = 0;
   let createdBatches = 0;
 
+  const categoriesToPut: Category[] = [];
+  const suppliersToPut: Supplier[] = [];
+  const productsToPut: Product[] = [];
+  const batchesToPut: StockBatch[] = [];
+  const movementsToPut: StockMovement[] = [];
+  const syncItemsToAdd: Array<{
+    id: string;
+    tenant_id: string;
+    client_op_id: string;
+    table_name: string;
+    operation: 'upsert';
+    record_id: string;
+    payload: string;
+    status: 'pending';
+    retry_count: number;
+    created_at: string;
+    updated_at: string;
+  }> = [];
+
+  const queueUpsert = (tableName: string, recordId: string, payload: unknown) => {
+    syncItemsToAdd.push({
+      id: generateUuid(),
+      tenant_id: params.tenantId,
+      client_op_id: generateUuid(),
+      table_name: tableName,
+      operation: 'upsert',
+      record_id: recordId,
+      payload: JSON.stringify(payload),
+      status: 'pending',
+      retry_count: 0,
+      created_at: now,
+      updated_at: now,
+    });
+  };
+
   let fallbackCategory = params.existingCategories[0];
-  const ensureCategory = async (rawCatName: string): Promise<Category> => {
+  const ensureCategory = (rawCatName: string): Category => {
     const cleanName = rawCatName.trim();
     if (!cleanName) {
       if (fallbackCategory) return fallbackCategory;
@@ -464,14 +501,8 @@ export async function executeProductImport(params: {
         created_at: now,
         updated_at: now,
       };
-      await db.categories.put(defCat);
-      await enqueueSyncOperation({
-        tenantId: params.tenantId,
-        tableName: 'categories',
-        operation: 'upsert',
-        recordId: defCat.id,
-        payload: defCat,
-      });
+      categoriesToPut.push(defCat);
+      queueUpsert('categories', defCat.id, defCat);
       catByName.set('général', defCat);
       fallbackCategory = defCat;
       createdCategories += 1;
@@ -487,26 +518,20 @@ export async function executeProductImport(params: {
       tenant_id: params.tenantId,
       name: cleanName,
       icon: 'Package',
-      color: CATEGORY_COLORS[(catByName.size) % CATEGORY_COLORS.length],
+      color: CATEGORY_COLORS[catByName.size % CATEGORY_COLORS.length],
       sort_order: catByName.size + 1,
       created_at: now,
       updated_at: now,
     };
-    await db.categories.put(newCat);
-    await enqueueSyncOperation({
-      tenantId: params.tenantId,
-      tableName: 'categories',
-      operation: 'upsert',
-      recordId: newCat.id,
-      payload: newCat,
-    });
+    categoriesToPut.push(newCat);
+    queueUpsert('categories', newCat.id, newCat);
     catByName.set(key, newCat);
     if (!fallbackCategory) fallbackCategory = newCat;
     createdCategories += 1;
     return newCat;
   };
 
-  const ensureSupplier = async (rawSupName: string): Promise<Supplier | undefined> => {
+  const ensureSupplier = (rawSupName: string): Supplier | undefined => {
     const cleanName = rawSupName.trim();
     if (!cleanName) return undefined;
     const key = cleanName.toLowerCase();
@@ -521,14 +546,8 @@ export async function executeProductImport(params: {
       created_at: now,
       updated_at: now,
     };
-    await db.suppliers.put(newSup);
-    await enqueueSyncOperation({
-      tenantId: params.tenantId,
-      tableName: 'suppliers',
-      operation: 'upsert',
-      recordId: newSup.id,
-      payload: newSup,
-    });
+    suppliersToPut.push(newSup);
+    queueUpsert('suppliers', newSup.id, newSup);
     supByName.set(key, newSup);
     createdSuppliers += 1;
     return newSup;
@@ -542,8 +561,8 @@ export async function executeProductImport(params: {
       continue;
     }
 
-    const cat = await ensureCategory(row.categoryName);
-    const sup = await ensureSupplier(row.supplierName);
+    const cat = ensureCategory(row.categoryName);
+    const sup = ensureSupplier(row.supplierName);
     const existing = row.existingProductId ? existingById.get(row.existingProductId) : undefined;
     const productId = existing ? existing.id : generateUuid();
 
@@ -570,14 +589,8 @@ export async function executeProductImport(params: {
       updated_at: now,
     };
 
-    await db.products.put(record);
-    await enqueueSyncOperation({
-      tenantId: params.tenantId,
-      tableName: 'products',
-      operation: 'upsert',
-      recordId: record.id,
-      payload: record,
-    });
+    productsToPut.push(record);
+    queueUpsert('products', record.id, record);
 
     if (existing) {
       updatedProducts += 1;
@@ -604,14 +617,8 @@ export async function executeProductImport(params: {
           created_at: now,
           updated_at: now,
         };
-        await db.stockBatches.put(batch);
-        await enqueueSyncOperation({
-          tenantId: params.tenantId,
-          tableName: 'stock_batches',
-          operation: 'upsert',
-          recordId: batch.id,
-          payload: batch,
-        });
+        batchesToPut.push(batch);
+        queueUpsert('stock_batches', batch.id, batch);
         createdBatches += 1;
       }
 
@@ -633,17 +640,24 @@ export async function executeProductImport(params: {
           user_name: params.userName,
           created_at: now,
         };
-        await db.stockMovements.put(mov);
-        await enqueueSyncOperation({
-          tenantId: params.tenantId,
-          tableName: 'stock_movements',
-          operation: 'upsert',
-          recordId: mov.id,
-          payload: mov,
-        });
+        movementsToPut.push(mov);
+        queueUpsert('stock_movements', mov.id, mov);
       }
     }
   }
+
+  await db.transaction(
+    'rw',
+    [db.categories, db.suppliers, db.products, db.stockBatches, db.stockMovements, db.syncQueue],
+    async () => {
+      if (categoriesToPut.length > 0) await db.categories.bulkPut(categoriesToPut);
+      if (suppliersToPut.length > 0) await db.suppliers.bulkPut(suppliersToPut);
+      if (productsToPut.length > 0) await db.products.bulkPut(productsToPut);
+      if (batchesToPut.length > 0) await db.stockBatches.bulkPut(batchesToPut);
+      if (movementsToPut.length > 0) await db.stockMovements.bulkPut(movementsToPut);
+      if (syncItemsToAdd.length > 0) await db.syncQueue.bulkAdd(syncItemsToAdd);
+    }
+  );
 
   if (createdProducts > 0 || updatedProducts > 0) {
     await recordAuditEvent({

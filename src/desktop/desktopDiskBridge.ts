@@ -110,7 +110,28 @@ export async function initDesktopDiskBridge(): Promise<void> {
       (name) => Array.isArray(diskTables[name]) && diskTables[name].length > 0
     );
 
-    if (hasAnyDiskRows) {
+    if (!loaded.setupCompleted && !hasAnyDiskRows) {
+      isHydratingFromDisk = true;
+      try {
+        for (const name of PERSISTED_TABLES) {
+          try {
+            const table = db.table(name);
+            await table.clear();
+          } catch {
+            // Ignore missing table
+          }
+        }
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem('pos_tech_active_user_id');
+          localStorage.removeItem('pos_tech_active_tenant_id');
+          localStorage.removeItem('pos_pro_active_user_id');
+          localStorage.removeItem('pos_pro_active_tenant_id');
+          localStorage.removeItem('pos_tech_terminal_locked');
+        }
+      } finally {
+        isHydratingFromDisk = false;
+      }
+    } else if (hasAnyDiskRows) {
       isHydratingFromDisk = true;
       try {
         for (const name of PERSISTED_TABLES) {

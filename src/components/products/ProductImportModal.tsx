@@ -324,6 +324,12 @@ export const ProductImportModal: React.FC<ProductImportModalProps> = ({
               )}
             </div>
 
+            {parseResult.rows.length > 150 && (
+              <p className="text-[11px] font-medium text-slate-500">
+                Aperçu limité aux 150 premières lignes (erreurs affichées en priorité) sur {parseResult.rows.length} — toutes les lignes valides seront importées.
+              </p>
+            )}
+
             <div className="max-h-72 overflow-auto rounded-xl border border-slate-200 bg-white">
               <table className="w-full text-left border-collapse text-xs">
                 <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500">
@@ -339,7 +345,12 @@ export const ProductImportModal: React.FC<ProductImportModalProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {parseResult.rows.map((row) => (
+                  {[
+                    ...parseResult.rows.filter((r) => r.status === 'error'),
+                    ...parseResult.rows.filter((r) => r.status !== 'error'),
+                  ]
+                    .slice(0, 150)
+                    .map((row) => (
                     <tr
                       key={row.rowNumber}
                       className={row.status === 'error' ? 'bg-red-50/50' : 'hover:bg-slate-50'}
