@@ -25,6 +25,9 @@ import {
   HardDrive,
   ArrowLeftRight,
   Lock,
+  PenTool,
+  Globe,
+  Mail,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../offline/dexieDb';
@@ -95,13 +98,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
 
   // Company & Regional Settings
   const [logoMode, setLogoMode] = useState<'file' | 'url'>('file');
+  const [signatureMode, setSignatureMode] = useState<'file' | 'url'>('file');
   const [companyForm, setCompanyForm] = useState({
     name: activeTenant?.name || '',
     phone: activeTenant?.phone || '',
     email: activeTenant?.email || '',
+    website: activeTenant?.website || '',
     address: activeTenant?.address || '',
     city: activeTenant?.city || '',
     logo_url: activeTenant?.logo_url || '',
+    signature_url: activeTenant?.signature_url || '',
     currency: settings?.currency || DEFAULT_CURRENCY,
     tax_rate: String(settings?.tax_rate ?? 10),
     date_format: settings?.date_format || 'DD/MM/YYYY',
@@ -137,9 +143,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
         name: activeTenant.name,
         phone: activeTenant.phone,
         email: activeTenant.email,
+        website: activeTenant.website || '',
         address: activeTenant.address,
         city: activeTenant.city,
         logo_url: activeTenant.logo_url || '',
+        signature_url: activeTenant.signature_url || '',
         currency: settings.currency,
         tax_rate: String(settings.tax_rate),
         date_format: settings.date_format,
@@ -240,6 +248,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
     }
   };
 
+  const handleSignatureFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageFileToDataUrl(file, { maxDim: 480, preferPng: true });
+      setCompanyForm((prev) => ({ ...prev, signature_url: dataUrl }));
+      showToast('Signature chargée', 'Cliquez sur Enregistrer pour l’inclure sur les badges employés.', 'info');
+    } catch (err) {
+      showToast('Erreur signature', err instanceof Error ? err.message : 'Image invalide.', 'error');
+    }
+  };
+
   const handleSaveCompany = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setCompanyError(null);
@@ -250,15 +270,37 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
       return;
     }
     if (!activeTenant || !settings) return;
+    const cleanCompanyPhone = sanitizePhoneForStorage(companyForm.phone);
+    if (cleanCompanyPhone && cleanCompanyPhone.replace(/\D/g, '').length < 7) {
+      const msg = 'Numéro de téléphone invalide (7 à 15 chiffres, aucun texte autorisé).';
+      setCompanyError(msg);
+      showToast('Téléphone invalide', msg, 'error');
+      return;
+    }
+    const cleanEmail = companyForm.email.trim();
+    if (cleanEmail && !isValidEmail(cleanEmail)) {
+      const msg = "Adresse e-mail de l'entreprise invalide.";
+      setCompanyError(msg);
+      showToast('Email invalide', msg, 'error');
+      return;
+    }
+    const rawWebsite = companyForm.website.trim();
+    const cleanWebsite = rawWebsite
+      ? /^https?:\/\//i.test(rawWebsite)
+        ? rawWebsite
+        : `https://${rawWebsite}`
+      : undefined;
     const now = new Date().toISOString();
     const updatedTenant = {
       ...activeTenant,
-      name: companyForm.name,
-      phone: sanitizePhoneForStorage(companyForm.phone) || '',
-      email: companyForm.email,
-      address: companyForm.address,
-      city: companyForm.city,
+      name: companyForm.name.trim(),
+      phone: cleanCompanyPhone || '',
+      email: cleanEmail,
+      website: cleanWebsite,
+      address: companyForm.address.trim(),
+      city: companyForm.city.trim(),
       logo_url: companyForm.logo_url.trim() || undefined,
+      signature_url: companyForm.signature_url.trim() || undefined,
       updated_at: now,
     };
     const parsedRefundThreshold = Math.max(0, parseFloat(companyForm.refund_auth_threshold) || 0);
@@ -612,6 +654,82 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
             </div>
           </div>
 
+          {/* Signature autorisée de l'entreprise (pour badges employés & documents) */}
+          <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 flex flex-col md:flex-row md:items-center gap-4">
+            <div className="w-28 h-20 rounded-2xl bg-white border border-slate-200 flex items-center justify-center overflow-hidden shrink-0 shadow-xs">
+              {companyForm.signature_url ? (
+                <img
+                  src={companyForm.signature_url}
+                  alt="Signature Direction"
+                  className="w-full h-full object-contain p-1.5"
+                />
+              ) : (
+                <PenTool className="w-7 h-7 text-slate-300" />
+              )}
+            </div>
+            <div className="flex-1 space-y-2 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-extrabold text-[#071F49]">
+                    Signature autorisée / Cachet officiel
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    Importée automatiquement au verso des badges professionnels employés (fond transparent PNG recommandé).
+                  </p>
+                </div>
+                <div className="flex bg-white p-0.5 rounded-lg border border-slate-200 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setSignatureMode('file')}
+                    className={`px-2.5 py-1 rounded-md ${signatureMode === 'file' ? 'bg-[#0875F9] text-white' : 'text-slate-600'}`}
+                  >
+                    Fichier local
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSignatureMode('url')}
+                    className={`px-2.5 py-1 rounded-md ${signatureMode === 'url' ? 'bg-[#0875F9] text-white' : 'text-slate-600'}`}
+                  >
+                    Lien Web (URL)
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {signatureMode === 'file' ? (
+                  <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 hover:border-[#0875F9] text-xs font-bold text-[#071F49] cursor-pointer">
+                    <ImagePlus className="w-4 h-4 text-[#0875F9]" />
+                    Importer une signature (PNG / JPG)
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleSignatureFileChange}
+                      className="hidden"
+                    />
+                  </label>
+                ) : (
+                  <input
+                    type="url"
+                    placeholder="https://mon-site.com/signature.png"
+                    value={companyForm.signature_url.startsWith('data:') ? '' : companyForm.signature_url}
+                    onChange={(e) => setCompanyForm({ ...companyForm, signature_url: e.target.value })}
+                    className="flex-1 min-w-[220px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  />
+                )}
+                {companyForm.signature_url && (
+                  <button
+                    type="button"
+                    onClick={() => setCompanyForm({ ...companyForm, signature_url: '' })}
+                    title="Retirer la signature"
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-red-200 bg-white text-xs font-semibold text-[#EF4444] hover:bg-red-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Retirer
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -633,9 +751,34 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
               />
             </div>
             <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1 flex items-center gap-1">
+                <Mail className="w-3.5 h-3.5 text-[#0875F9]" /> E-mail de l&apos;entreprise
+              </label>
+              <input
+                type="email"
+                placeholder="contact@monentreprise.com"
+                value={companyForm.email}
+                onChange={(e) => setCompanyForm({ ...companyForm, email: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1 flex items-center gap-1">
+                <Globe className="w-3.5 h-3.5 text-[#0875F9]" /> Site web
+              </label>
+              <input
+                type="text"
+                placeholder="https://www.monentreprise.com"
+                value={companyForm.website}
+                onChange={(e) => setCompanyForm({ ...companyForm, website: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Adresse</label>
               <input
                 type="text"
+                placeholder="Ex : 45 Rue Pavée, Centre-Ville"
                 value={companyForm.address}
                 onChange={(e) => setCompanyForm({ ...companyForm, address: e.target.value })}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"

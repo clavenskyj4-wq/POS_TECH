@@ -1273,18 +1273,20 @@ export const TreasuryPage: React.FC = () => {
                 <input
                   type="password"
                   inputMode="numeric"
+                  maxLength={12}
                   required
                   value={openPinInput}
-                  onChange={(e) => setOpenPinInput(e.target.value)}
-                  placeholder="Nouveau Code PIN Admin"
+                  onChange={(e) => setOpenPinInput(e.target.value.replace(/\D/g, ''))}
+                  placeholder="Nouveau Code PIN Admin (chiffres)"
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold tracking-widest"
                 />
                 <input
                   type="password"
                   inputMode="numeric"
+                  maxLength={12}
                   required
                   value={openConfirmPinInput}
-                  onChange={(e) => setOpenConfirmPinInput(e.target.value)}
+                  onChange={(e) => setOpenConfirmPinInput(e.target.value.replace(/\D/g, ''))}
                   placeholder="Confirmer le Code PIN"
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold tracking-widest"
                 />
@@ -1302,9 +1304,10 @@ export const TreasuryPage: React.FC = () => {
               <input
                 type="password"
                 inputMode="numeric"
+                maxLength={12}
                 required
                 value={openPinInput}
-                onChange={(e) => setOpenPinInput(e.target.value)}
+                onChange={(e) => setOpenPinInput(e.target.value.replace(/\D/g, ''))}
                 placeholder="Saisissez le code administrateur"
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold tracking-widest"
               />
@@ -1504,9 +1507,10 @@ export const TreasuryPage: React.FC = () => {
                     <input
                       type="password"
                       inputMode="numeric"
+                      maxLength={12}
                       required
                       value={closePinInput}
-                      onChange={(e) => setClosePinInput(e.target.value)}
+                      onChange={(e) => setClosePinInput(e.target.value.replace(/\D/g, ''))}
                       placeholder="Min. 4 chiffres"
                       className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold"
                     />
@@ -1518,9 +1522,10 @@ export const TreasuryPage: React.FC = () => {
                     <input
                       type="password"
                       inputMode="numeric"
+                      maxLength={12}
                       required
                       value={closeConfirmPinInput}
-                      onChange={(e) => setCloseConfirmPinInput(e.target.value)}
+                      onChange={(e) => setCloseConfirmPinInput(e.target.value.replace(/\D/g, ''))}
                       placeholder="Ressaisir PIN"
                       className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-bold"
                     />
@@ -1541,9 +1546,10 @@ export const TreasuryPage: React.FC = () => {
                   <input
                     type="password"
                     inputMode="numeric"
+                    maxLength={12}
                     required
                     value={closePinInput}
-                    onChange={(e) => setClosePinInput(e.target.value)}
+                    onChange={(e) => setClosePinInput(e.target.value.replace(/\D/g, ''))}
                     placeholder="Autorisation clôture"
                     className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm font-bold tracking-widest"
                   />

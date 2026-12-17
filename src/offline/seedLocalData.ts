@@ -52,6 +52,7 @@ const ALL_PERMISSIONS: { code: PermissionCode; module: string; description: stri
   { code: 'settings.manage', module: 'Paramètres', description: "Configurer les paramètres de l'entreprise" },
   { code: 'audit.view', module: 'Audit & Sécurité', description: "Consulter et filtrer le journal d'audit et de traçabilité" },
   { code: 'promotions.manage', module: 'Promotions & Tarifs', description: 'Créer, activer et configurer les promotions et tarifs spéciaux' },
+  { code: 'hr.manage', module: 'Ressources Humaines', description: 'Gérer les employés, présences, congés et fiches de paie' },
   { code: 'saas.admin', module: 'Plateforme SaaS', description: 'Gérer les entreprises, licences et abonnements' },
 ];
 
@@ -73,6 +74,7 @@ export const ROLE_DEFAULT_PERMS: Record<RoleCode, PermissionCode[]> = {
     'reports.export',
     'audit.view',
     'promotions.manage',
+    'hr.manage',
   ],
   cashier: ['pos.sell', 'sales.view', 'products.view', 'customers.write'],
   stock_keeper: ['products.view', 'products.write', 'stock.adjust', 'purchases.write', 'suppliers.write'],
@@ -289,6 +291,10 @@ export async function cleanupKeepOnlyClavens(force = false): Promise<{
       db.syncLogs,
       db.syncQueue,
       db.suspendedCarts,
+      db.employees,
+      db.employeeAttendances,
+      db.employeeLeaves,
+      db.employeePayrolls,
     ];
     for (const tbl of tenantScopedTables) {
       await tbl.where('tenant_id').anyOf(removeTenantIds).delete();
@@ -354,6 +360,10 @@ async function ensureSuperAdminCleanSlate(): Promise<void> {
     db.syncLogs,
     db.syncQueue,
     db.suspendedCarts,
+    db.employees,
+    db.employeeAttendances,
+    db.employeeLeaves,
+    db.employeePayrolls,
   ];
   for (const tbl of clearTablesForSuperAdmin) {
     await tbl.where('tenant_id').equals(TENANT_1_ID).delete();
@@ -635,6 +645,35 @@ async function ensurePhase4And5Backfills(): Promise<void> {
   }
 }
 
+async function ensureHrBackfill(): Promise<void> {
+  let hrPerm = await db.permissions.where('code').equals('hr.manage').first();
+  if (!hrPerm) {
+    hrPerm = {
+      id: 'perm-19',
+      code: 'hr.manage',
+      module: 'Ressources Humaines',
+      description: 'Gérer les employés, présences, congés et fiches de paie',
+    };
+    await db.permissions.put(hrPerm);
+  }
+
+  const targetRoles = await db.roles
+    .where('code')
+    .anyOf(['super_admin', 'tenant_admin', 'manager'])
+    .toArray();
+  const existingRps = await db.rolePermissions.where('permission_id').equals(hrPerm.id).toArray();
+  const mappedRoleIds = new Set(existingRps.map((rp) => rp.role_id));
+  for (const r of targetRoles) {
+    if (!mappedRoleIds.has(r.id)) {
+      await db.rolePermissions.put({
+        id: `rp-${r.code}-${hrPerm.id}`,
+        role_id: r.id,
+        permission_id: hrPerm.id,
+      });
+    }
+  }
+}
+
 export async function ensureSeeded(): Promise<void> {
   await migrateLegacyPosProIndexedDbIfNeeded();
 
@@ -651,6 +690,7 @@ export async function ensureSeeded(): Promise<void> {
     await ensurePhase2Backfills();
     await ensurePhase3Backfills();
     await ensurePhase4And5Backfills();
+    await ensureHrBackfill();
     return;
   }
 

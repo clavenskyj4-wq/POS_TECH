@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
   Ban,
+  Bell,
   Building2,
   CalendarPlus,
   CheckCircle2,
@@ -11,6 +12,7 @@ import {
   Layers,
   Lock,
   LogOut,
+  Mail,
   Play,
   RefreshCw,
   Save,
@@ -34,8 +36,9 @@ import { useTenant } from '../contexts/TenantContext';
 import { useToast } from '../contexts/ToastContext';
 import { getSupabaseClient, isSupabaseConfigured } from '../database/supabaseClient';
 import { ConfirmModal } from '../components/common/ConfirmModal';
+import { EmailPreviewModal } from '../components/superadmin/EmailPreviewModal';
 import { SUPPORTED_CURRENCIES } from '../utils/currencies';
-import { formatDateTime } from '../utils/formatters';
+import { formatDateTime, formatRelativeTime, generateUuid } from '../utils/formatters';
 import { RequiredMark, validateFormRequiredFields } from '../utils/formValidation';
 import { navigateTo } from '../utils/router';
 import {
@@ -57,9 +60,19 @@ import {
   printSaasInvoice,
   syncSaasInvoicesFromSupabase,
 } from '../services/saasBillingService';
+import {
+  SUPER_ADMIN_TENANT_ID,
+  buildApprovalActiveEmail,
+  buildApprovalRequestEmail,
+  dispatchApprovalActiveNotificationAndEmail,
+  syncSuperAdminApprovalInbox,
+} from '../services/approvalEmailService';
 import { isPlatformSuperAdminEmail } from '../utils/superAdminAuth';
 import { Modal } from '../components/common/Modal';
 import type {
+  ApprovalEmailType,
+  EmailNotification,
+  NotificationItem,
   Profile,
   SaasBillingCycle,
   SaasInvoice,
@@ -92,6 +105,30 @@ export const SuperAdminPage: React.FC = () => {
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [confirmPurgeDemo, setConfirmPurgeDemo] = useState(false);
   const [purgeBusy, setPurgeBusy] = useState(false);
+  const [notifPopoverOpen, setNotifPopoverOpen] = useState(false);
+  const notifPopoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!notifPopoverOpen) return;
+    const handleOutside = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (target && notifPopoverRef.current && !notifPopoverRef.current.contains(target)) {
+        setNotifPopoverOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setNotifPopoverOpen(false);
+      }
+    };
+    document.addEventListener('pointerdown', handleOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [notifPopoverOpen]);
+  const [previewEmail, setPreviewEmail] = useState<EmailNotification | null>(null);
   const [licenseActionTarget, setLicenseActionTarget] = useState<{
     tenantId: string;
     tenantName: string;
@@ -112,6 +149,18 @@ export const SuperAdminPage: React.FC = () => {
   const products = useLiveQuery(() => db.products.toArray(), []) || [];
   const saasInvoices =
     useLiveQuery(() => db.saasInvoices.reverse().sortBy('created_at'), []) || [];
+  const saNotifications =
+    useLiveQuery(
+      () =>
+        db.notifications
+          .where('tenant_id')
+          .equals(SUPER_ADMIN_TENANT_ID)
+          .reverse()
+          .sortBy('created_at'),
+      []
+    ) || [];
+  const emailLogs =
+    useLiveQuery(() => db.emailNotifications.reverse().sortBy('created_at'), []) || [];
 
   const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
   const [invoiceBusy, setInvoiceBusy] = useState(false);
@@ -145,6 +194,7 @@ export const SuperAdminPage: React.FC = () => {
     if (isOnline) {
       syncRemoteTenantsAndAuth();
       syncSaasInvoicesFromSupabase();
+      syncSuperAdminApprovalInbox();
     }
   }, [isOnline]);
 
@@ -203,6 +253,98 @@ export const SuperAdminPage: React.FC = () => {
     () => tenantRows.filter((r) => r.tenant.status === 'pending_approval'),
     [tenantRows]
   );
+
+  const bellNotifications = useMemo(() => {
+    const existingPendingIds = new Set(
+      saNotifications
+        .filter((n) => n.category === 'approval_request' && n.target_tenant_id)
+        .map((n) => n.target_tenant_id as string)
+    );
+    const virtualPending: NotificationItem[] = pendingApprovalRows
+      .filter(({ tenant }) => !existingPendingIds.has(tenant.id))
+      .map(({ tenant, sub }) => ({
+        id: `virtual-req-${tenant.id}`,
+        tenant_id: SUPER_ADMIN_TENANT_ID,
+        title: `Demande d'approbation : ${tenant.name}`,
+        message: `${tenant.owner_name || tenant.email} (${tenant.email}) attend votre validation pour le plan ${(
+          sub?.plan ||
+          tenant.requested_plan ||
+          'starter'
+        ).toUpperCase()}.`,
+        severity: 'warning',
+        category: 'approval_request',
+        target_tenant_id: tenant.id,
+        is_read: false,
+        created_at: tenant.created_at,
+      }));
+    return [...virtualPending, ...saNotifications].sort((a, b) =>
+      b.created_at.localeCompare(a.created_at)
+    );
+  }, [saNotifications, pendingApprovalRows]);
+
+  const unreadBellCount = useMemo(
+    () => bellNotifications.filter((n) => !n.is_read).length,
+    [bellNotifications]
+  );
+
+  const openEmailForTenant = async (
+    tenantId: string,
+    emailType: ApprovalEmailType
+  ) => {
+    const existing = emailLogs.find(
+      (e) => e.tenant_id === tenantId && e.notification_type === emailType
+    );
+    if (existing) {
+      setPreviewEmail(existing);
+      return;
+    }
+    const targetTenant = tenants.find((t) => t.id === tenantId) || (await db.tenants.get(tenantId));
+    if (!targetTenant) return;
+    const targetSub =
+      subscriptions.find((s) => s.tenant_id === tenantId) ||
+      (await db.subscriptions.where('tenant_id').equals(tenantId).first());
+    const plansCatalog = saasPlans.length > 0 ? saasPlans : buildDefaultSaasPlans();
+
+    const content =
+      emailType === 'approval_active'
+        ? buildApprovalActiveEmail({
+            tenant: targetTenant,
+            subscription: targetSub,
+            planCode: targetSub?.plan || targetTenant.requested_plan,
+            approvedBy: user?.email,
+            plans: plansCatalog,
+          })
+        : buildApprovalRequestEmail({
+            tenant: targetTenant,
+            planCode: targetSub?.plan || targetTenant.requested_plan,
+            note: targetTenant.approval_note,
+            plans: plansCatalog,
+          });
+
+    const record: EmailNotification = {
+      id: generateUuid(),
+      tenant_id: targetTenant.id,
+      notification_type: emailType,
+      recipient_email: content.to,
+      subject: content.subject,
+      html_body: content.html,
+      text_body: content.text,
+      status: 'queued',
+      provider: 'none',
+      metadata: {
+        tenant_name: targetTenant.name,
+        plan: targetSub?.plan || targetTenant.requested_plan || 'starter',
+      },
+      created_at: new Date().toISOString(),
+    };
+    await db.emailNotifications.put(record);
+    setPreviewEmail(record);
+  };
+
+  const handleMarkAllSuperAdminNotifsRead = async () => {
+    const unread = saNotifications.filter((n) => !n.is_read);
+    await Promise.all(unread.map((n) => db.notifications.update(n.id, { is_read: true })));
+  };
 
   const stats = useMemo(() => {
     const total = tenantRows.length;
@@ -384,6 +526,26 @@ export const SuperAdminPage: React.FC = () => {
 
       await refreshTrialStatus();
 
+      let approvalEmailNotice: { delivered: boolean; recipient: string; record: EmailNotification } | null = null;
+      if (action === 'approve_plan' || action === 'reactivate') {
+        const latestTenant = await db.tenants.get(tenantId);
+        const latestSub = await db.subscriptions.where('tenant_id').equals(tenantId).first();
+        if (latestTenant) {
+          const emailRes = await dispatchApprovalActiveNotificationAndEmail({
+            tenant: latestTenant,
+            subscription: latestSub,
+            planCode: effectivePlan,
+            approvedBy: user?.email,
+            isOnline,
+          });
+          approvalEmailNotice = {
+            delivered: emailRes.delivered,
+            recipient: latestTenant.email,
+            record: emailRes.emailRecord,
+          };
+        }
+      }
+
       const actionLabels = {
         approve_plan: 'Accès vérifié et approuvé',
         activate_year: 'Licence annuelle activée',
@@ -393,6 +555,21 @@ export const SuperAdminPage: React.FC = () => {
       };
       if (remoteErrorMsg) {
         showToast(`${actionLabels[action]} (local)`, remoteErrorMsg, 'warning');
+      } else if (approvalEmailNotice) {
+        if (approvalEmailNotice.delivered) {
+          showToast(
+            `${actionLabels[action]} & e-mail envoyé`,
+            `L'e-mail "Approbation active" avec votre logo a été envoyé à ${approvalEmailNotice.recipient}.`,
+            'success'
+          );
+        } else {
+          showToast(
+            `${actionLabels[action]} — E-mail prêt`,
+            `Notification interne activée pour ${approvalEmailNotice.recipient}. Finalisez l'envoi de l'e-mail depuis l'aperçu.`,
+            'info'
+          );
+          setPreviewEmail(approvalEmailNotice.record);
+        }
       } else {
         showToast(actionLabels[action], 'Modifications enregistrées sur la plateforme SaaS.', 'success');
       }
@@ -635,8 +812,9 @@ export const SuperAdminPage: React.FC = () => {
         syncRemoteTenantsAndAuth(),
         syncPublicSaasPlansFromSupabase(),
         syncSaasInvoicesFromSupabase(),
+        syncSuperAdminApprovalInbox(),
       ]);
-      showToast('Plateforme actualisée', 'Données multi-tenant, licences et factures synchronisées.', 'success');
+      showToast('Plateforme actualisée', 'Données multi-tenant, notifications et licences synchronisées.', 'success');
     } finally {
       setSyncingAll(false);
     }
@@ -818,6 +996,144 @@ export const SuperAdminPage: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* Notification Bell Icon Super Admin */}
+            <div ref={notifPopoverRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setNotifPopoverOpen((v) => !v)}
+                title="Notifications d'approbation et e-mails"
+                aria-label="Notifications Super Admin"
+                className="relative p-2 rounded-xl border border-slate-200 text-[#071F49] hover:bg-slate-50 transition-colors"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadBellCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 rounded-full bg-[#EF4444] text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums shadow-xs">
+                    {unreadBellCount}
+                  </span>
+                )}
+              </button>
+
+              {notifPopoverOpen && (
+                <div className="absolute right-0 mt-2 w-[min(24rem,calc(100vw-1.5rem))] bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden z-40">
+                  <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/70">
+                    <div className="flex items-center gap-2">
+                      <Bell className="w-4 h-4 text-[#0875F9]" />
+                      <span className="text-xs font-extrabold text-[#071F49]">
+                        Notifications d&apos;approbation
+                      </span>
+                    </div>
+                    {unreadBellCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleMarkAllSuperAdminNotifsRead}
+                        className="text-[11px] font-bold text-[#0875F9] hover:underline"
+                      >
+                        Tout marquer lu
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-96 overflow-y-auto divide-y divide-slate-100">
+                    {bellNotifications.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-400">
+                        Aucune notification d&apos;approbation pour le moment.
+                      </div>
+                    ) : (
+                      bellNotifications.slice(0, 15).map((n) => {
+                        const targetId = n.target_tenant_id;
+                        const targetTenant = targetId
+                          ? tenants.find((t) => t.id === targetId)
+                          : undefined;
+                        const targetSub = targetId
+                          ? subscriptions.find((s) => s.tenant_id === targetId)
+                          : undefined;
+                        const isPendingTenant = targetTenant?.status === 'pending_approval';
+                        const isVirtual = n.id.startsWith('virtual-req-');
+                        const emailType: ApprovalEmailType =
+                          n.category === 'approval_active' ? 'approval_active' : 'approval_request';
+
+                        return (
+                          <div
+                            key={n.id}
+                            onClick={() => {
+                              if (!isVirtual && !n.is_read) {
+                                db.notifications.update(n.id, { is_read: true });
+                              }
+                            }}
+                            className={`px-4 py-3 space-y-2 transition-colors ${
+                              !n.is_read ? 'bg-amber-50/50' : 'hover:bg-slate-50/80'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <span
+                                  className={`px-1.5 py-0.5 rounded text-[10px] font-extrabold uppercase shrink-0 ${
+                                    n.category === 'approval_active'
+                                      ? 'bg-emerald-100 text-[#047857]'
+                                      : 'bg-amber-100 text-[#B45309]'
+                                  }`}
+                                >
+                                  {n.category === 'approval_active' ? 'Actif' : 'Demande'}
+                                </span>
+                                <p className="text-xs font-bold text-[#071F49] truncate">
+                                  {n.title}
+                                </p>
+                              </div>
+                              <span className="text-[10px] text-slate-400 shrink-0">
+                                {formatRelativeTime(n.created_at)}
+                              </span>
+                            </div>
+
+                            <p className="text-[11px] text-slate-600 leading-relaxed">
+                              {n.message}
+                            </p>
+
+                            {targetId && (
+                              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                {isPendingTenant && targetTenant && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setNotifPopoverOpen(false);
+                                      setLicenseActionTarget({
+                                        tenantId: targetTenant.id,
+                                        tenantName: targetTenant.name,
+                                        action: 'approve_plan',
+                                        planOverride: (
+                                          targetSub?.plan ||
+                                          targetTenant.requested_plan ||
+                                          'starter'
+                                        ) as SubscriptionPlan,
+                                      });
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white text-[11px] font-bold"
+                                  >
+                                    <CheckCircle2 className="w-3 h-3" /> Approuver
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setNotifPopoverOpen(false);
+                                    openEmailForTenant(targetId, emailType);
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[#071F49] text-[11px] font-bold"
+                                >
+                                  <Mail className="w-3 h-3 text-[#0875F9]" /> Aperçu e-mail
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={handleRefreshPlatform}
@@ -936,6 +1252,14 @@ export const SuperAdminPage: React.FC = () => {
                                 {tenant.approval_note || `Créée ${formatDateTime(tenant.created_at)}`}
                               </td>
                               <td className="py-3 px-3 text-right space-x-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openEmailForTenant(tenant.id, 'approval_request')}
+                                  title="Voir ou envoyer l'e-mail de demande d'approbation"
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50 text-[#B45309] font-bold hover:bg-amber-100"
+                                >
+                                  <Mail className="w-3.5 h-3.5" /> E-mail
+                                </button>
                                 <button
                                   type="button"
                                   disabled={busyTenantId === tenant.id}
@@ -1307,6 +1631,19 @@ export const SuperAdminPage: React.FC = () => {
                                   <CheckCircle2 className="w-3 h-3" /> Approuver
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openEmailForTenant(
+                                    tenant.id,
+                                    tenant.status === 'pending_approval' ? 'approval_request' : 'approval_active'
+                                  )
+                                }
+                                title={`Aperçu & envoi de l'e-mail professionnel pour ${tenant.name}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-[#071F49] font-bold hover:bg-slate-200"
+                              >
+                                <Mail className="w-3 h-3 text-[#0875F9]" /> E-mail
+                              </button>
                               <button
                                 type="button"
                                 disabled={busyTenantId === tenant.id}
@@ -2105,53 +2442,145 @@ export const SuperAdminPage: React.FC = () => {
           )}
 
           {tab === 'security' && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-3">
-                <div className="flex items-center gap-2.5">
-                  <Layers className="w-5 h-5 text-[#0875F9]" />
-                  <h2 className="text-sm font-extrabold text-[#071F49]">
-                    Architecture SaaS à 3 espaces isolés
-                  </h2>
+            <div className="space-y-5">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-3">
+                  <div className="flex items-center gap-2.5">
+                    <Layers className="w-5 h-5 text-[#0875F9]" />
+                    <h2 className="text-sm font-extrabold text-[#071F49]">
+                      Architecture SaaS à 3 espaces isolés
+                    </h2>
+                  </div>
+                  <ul className="text-xs text-slate-600 space-y-2 list-disc pl-5">
+                    <li>
+                      <strong>Espace Public (/)</strong> : présentation POS_TECH, tarification dynamique et création d&apos;essai 7 jours avec e-mail obligatoire.
+                    </li>
+                    <li>
+                      <strong>Espace Entreprise (/app)</strong> : gestion opérationnelle cloisonnée par entreprise (ventes, stock, MonCash/NatCash, caisse verrouillable).
+                    </li>
+                    <li>
+                      <strong>Espace Super Admin (/super-admin)</strong> : console centrale isolée pour contrôler licences, abonnements, essais et tarification globale.
+                    </li>
+                  </ul>
+                  <p className="text-[11px] text-slate-500 pt-1">
+                    Connexion cloud Supabase :{' '}
+                    <strong className={isSupabaseConfigured() ? 'text-[#10B981]' : 'text-amber-600'}>
+                      {isSupabaseConfigured() ? 'Configurée' : 'Mode local uniquement'}
+                    </strong>
+                  </p>
                 </div>
-                <ul className="text-xs text-slate-600 space-y-2 list-disc pl-5">
-                  <li>
-                    <strong>Espace Public (/)</strong> : présentation POS_TECH, tarification dynamique et création d&apos;essai 7 jours avec e-mail obligatoire.
-                  </li>
-                  <li>
-                    <strong>Espace Entreprise (/app)</strong> : gestion opérationnelle cloisonnée par entreprise (ventes, stock, MonCash/NatCash, caisse verrouillable).
-                  </li>
-                  <li>
-                    <strong>Espace Super Admin (/super-admin)</strong> : console centrale isolée pour contrôler licences, abonnements, essais et tarification globale.
-                  </li>
-                </ul>
-                <p className="text-[11px] text-slate-500 pt-1">
-                  Connexion cloud Supabase :{' '}
-                  <strong className={isSupabaseConfigured() ? 'text-[#10B981]' : 'text-amber-600'}>
-                    {isSupabaseConfigured() ? 'Configurée' : 'Mode local uniquement'}
-                  </strong>
-                </p>
+
+                <div className="bg-white rounded-2xl border border-red-200/80 p-5 shadow-xs space-y-3">
+                  <div className="flex items-center gap-2.5">
+                    <Sparkles className="w-5 h-5 text-[#EF4444]" />
+                    <h2 className="text-sm font-extrabold text-[#071F49]">
+                      Maintenance &amp; Purge des comptes démo
+                    </h2>
+                  </div>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    Supprime tous les comptes et entreprises de démonstration en local et sur Supabase en conservant uniquement votre compte Super Admin Clavens et son entreprise principale.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={purgeBusy}
+                    onClick={() => setConfirmPurgeDemo(true)}
+                    title="Supprimer les comptes et entreprises démo en conservant Clavens"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-[#EF4444] text-xs font-bold"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    Purger comptes démo (Garder Clavens)
+                  </button>
+                </div>
               </div>
 
-              <div className="bg-white rounded-2xl border border-red-200/80 p-5 shadow-xs space-y-3">
-                <div className="flex items-center gap-2.5">
-                  <Sparkles className="w-5 h-5 text-[#EF4444]" />
-                  <h2 className="text-sm font-extrabold text-[#071F49]">
-                    Maintenance &amp; Purge des comptes démo
-                  </h2>
+              <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-xs">
+                <div className="p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <Mail className="w-5 h-5 text-[#0875F9]" />
+                    <div>
+                      <h2 className="text-sm font-extrabold text-[#071F49]">
+                        Journal des e-mails d&apos;approbation POS_TECH ({emailLogs.length})
+                      </h2>
+                      <p className="text-xs text-slate-500">
+                        Historique des demandes envoyées à manofthetech22@gmail.com et des confirmations « Approbation active » expédiées aux clients.
+                      </p>
+                    </div>
+                  </div>
                 </div>
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  Supprime tous les comptes et entreprises de démonstration en local et sur Supabase en conservant uniquement votre compte Super Admin Clavens et son entreprise principale.
-                </p>
-                <button
-                  type="button"
-                  disabled={purgeBusy}
-                  onClick={() => setConfirmPurgeDemo(true)}
-                  title="Supprimer les comptes et entreprises démo en conservant Clavens"
-                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-[#EF4444] text-xs font-bold"
-                >
-                  <Trash2 className="w-4 h-4" />
-                  Purger comptes démo (Garder Clavens)
-                </button>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 font-bold">
+                      <tr>
+                        <th className="py-2.5 px-4">Type</th>
+                        <th className="py-2.5 px-4">Destinataire</th>
+                        <th className="py-2.5 px-4">Objet</th>
+                        <th className="py-2.5 px-4">Statut</th>
+                        <th className="py-2.5 px-4">Date</th>
+                        <th className="py-2.5 px-4 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {emailLogs.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-8 text-center text-slate-400">
+                            Aucun e-mail d&apos;approbation généré pour le moment.
+                          </td>
+                        </tr>
+                      ) : (
+                        emailLogs.slice(0, 25).map((log) => (
+                          <tr key={log.id} className="hover:bg-slate-50/70">
+                            <td className="py-2.5 px-4">
+                              <span
+                                className={`px-2 py-0.5 rounded-md font-bold text-[10px] uppercase ${
+                                  log.notification_type === 'approval_active'
+                                    ? 'bg-emerald-50 text-[#047857]'
+                                    : 'bg-amber-50 text-[#B45309]'
+                                }`}
+                              >
+                                {log.notification_type === 'approval_active'
+                                  ? 'Approbation active'
+                                  : 'Demande'}
+                              </span>
+                            </td>
+                            <td className="py-2.5 px-4 font-semibold text-[#071F49]">
+                              {log.recipient_email}
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-600 max-w-[300px] truncate">
+                              {log.subject}
+                            </td>
+                            <td className="py-2.5 px-4">
+                              {log.status === 'sent' ? (
+                                <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-[#047857] font-bold text-[11px]">
+                                  Envoyé
+                                </span>
+                              ) : log.status === 'failed' ? (
+                                <span className="px-2 py-0.5 rounded-md bg-red-50 text-[#EF4444] font-bold text-[11px]">
+                                  Erreur
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 rounded-md bg-amber-50 text-[#B45309] font-bold text-[11px]">
+                                  Prêt à envoyer
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 px-4 text-slate-500 whitespace-nowrap">
+                              {formatDateTime(log.sent_at || log.created_at)}
+                            </td>
+                            <td className="py-2.5 px-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => setPreviewEmail(log)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-[#071F49] font-bold"
+                              >
+                                <Mail className="w-3 h-3 text-[#0875F9]" /> Aperçu / Envoyer
+                              </button>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
@@ -2433,6 +2862,12 @@ export const SuperAdminPage: React.FC = () => {
         message="Voulez-vous fermer la console Super Admin et vous déconnecter ?"
         confirmLabel="Se déconnecter"
         severity="warning"
+      />
+
+      <EmailPreviewModal
+        emailRecord={previewEmail}
+        onClose={() => setPreviewEmail(null)}
+        onUpdated={(updated) => setPreviewEmail(updated)}
       />
     </div>
   );

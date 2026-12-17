@@ -30,6 +30,26 @@ export const COUNTRY_CODES: CountryDialCode[] = [
   { code: '34', dial: '+34', country: 'Espagne' },
 ];
 
+/**
+ * Filtre strictement le numéro local pour interdire tout texte ou lettre :
+ * autorise uniquement chiffres (0-9), espaces et tirets (-), max 15 chiffres.
+ */
+export function sanitizePhoneLocalInput(raw: string): string {
+  const cleaned = raw.replace(/[^0-9\s-]/g, '').replace(/\s{2,}/g, ' ').replace(/-{2,}/g, '-');
+  let digitCount = 0;
+  let result = '';
+  for (const ch of cleaned) {
+    if (ch >= '0' && ch <= '9') {
+      if (digitCount >= 15) break;
+      digitCount += 1;
+      result += ch;
+    } else if (result.length > 0) {
+      result += ch;
+    }
+  }
+  return result;
+}
+
 export function parsePhoneValue(raw?: string): { code: string; number: string } {
   const trimmed = (raw || '').trim();
   if (!trimmed) {
@@ -42,24 +62,24 @@ export function parsePhoneValue(raw?: string): { code: string; number: string } 
     if (trimmed.startsWith(item.dial)) {
       return {
         code: item.code,
-        number: trimmed.slice(item.dial.length).trim(),
+        number: sanitizePhoneLocalInput(trimmed.slice(item.dial.length).trim()),
       };
     }
     if (trimmed.startsWith(`(${item.code})`)) {
       return {
         code: item.code,
-        number: trimmed.slice(item.code.length + 2).trim(),
+        number: sanitizePhoneLocalInput(trimmed.slice(item.code.length + 2).trim()),
       };
     }
     if (trimmed.startsWith(`+${item.code}`)) {
       return {
         code: item.code,
-        number: trimmed.slice(item.code.length + 1).trim(),
+        number: sanitizePhoneLocalInput(trimmed.slice(item.code.length + 1).trim()),
       };
     }
   }
 
-  return { code: DEFAULT_COUNTRY_CODE, number: trimmed };
+  return { code: DEFAULT_COUNTRY_CODE, number: sanitizePhoneLocalInput(trimmed) };
 }
 
 export function hasExplicitCountryCode(raw?: string): boolean {
@@ -80,13 +100,14 @@ export function getDialByCode(code: string): string {
 }
 
 export function formatPhoneValue(code: string, number: string): string {
-  const cleanNum = number.trim();
+  const cleanNum = sanitizePhoneLocalInput(number).trim();
   const dial = getDialByCode(code);
   return cleanNum ? `${dial} ${cleanNum}` : `${dial} `;
 }
 
 export function sanitizePhoneForStorage(raw?: string): string | undefined {
   const parsed = parsePhoneValue(raw);
-  if (!parsed.number.trim()) return undefined;
+  const digits = parsed.number.replace(/\D/g, '');
+  if (!digits) return undefined;
   return formatPhoneValue(parsed.code, parsed.number).trim();
 }

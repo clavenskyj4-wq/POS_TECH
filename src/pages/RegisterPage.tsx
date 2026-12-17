@@ -150,13 +150,19 @@ export const RegisterPage: React.FC = () => {
       return;
     }
 
+    const resolvedPhone = sanitizePhoneForStorage(phone) || '';
+    if (resolvedPhone && resolvedPhone.replace(/\D/g, '').length < 7) {
+      setError('Numéro de téléphone invalide (7 à 15 chiffres uniquement, aucun texte autorisé).');
+      return;
+    }
+
     setSubmitting(true);
     try {
       const tenantPayload = {
         name: companyName.trim(),
         business_type: businessType,
         email: resolvedEmail,
-        phone: sanitizePhoneForStorage(phone) || '',
+        phone: resolvedPhone,
         city: city.trim() || 'Port-au-Prince',
         currency,
         tax_rate: Math.max(0, Math.min(50, parseFloat(taxRate) || 0)),

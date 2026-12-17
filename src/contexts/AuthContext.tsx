@@ -6,6 +6,14 @@ import { syncRemoteTenantsAndAuth } from '../sync/syncEngine';
 import { recordAuditEvent } from '../services/auditService';
 import { isPlatformSuperAdminEmail } from '../utils/superAdminAuth';
 import { generateUuid } from '../utils/formatters';
+import { hashPasswordSecure, verifyPasswordSecure } from '../utils/passwordHash';
+import {
+  clearAuthFailures,
+  formatLockCountdown,
+  getAuthLockStatus,
+  recordAuthFailure,
+  syncServerLoginGuard,
+} from '../utils/loginSecurity';
 import {
   initGoogleAuthListener,
   signInWithGooglePopup,
@@ -35,7 +43,7 @@ interface AuthContextValue {
   signInWithSupabase: (email: string, password: string) => Promise<void>;
   signUpWithSupabase: (email: string, password: string, fullName: string) => Promise<{ needsEmailConfirmation: boolean }>;
   signInWithGoogle: () => Promise<{ profile: Profile; isNewProfile: boolean }>;
-  signInLocal: (email: string) => Promise<void>;
+  signInLocal: (email: string, password?: string) => Promise<void>;
   signOut: (reason?: 'manual' | 'inactivity') => Promise<void>;
 }
 
@@ -296,7 +304,17 @@ export const AuthProvider: React.FC<{
       if (triggerWelcome) {
         markUserLoggedIn();
       }
-      await syncRemoteTenantsAndAuth();
+      await syncRemoteTenantsAndAuth().catch(() => null);
+      const memberships = await db.tenantUsers.where('user_id').equals(sessionUser.id).toArray();
+      if (
+        memberships.length > 0 &&
+        memberships.every((m) => !m.is_active) &&
+        !isStrictSuperAdmin
+      ) {
+        await supabase.auth.signOut().catch(() => {});
+        setActiveUserId(null);
+        localStorage.setItem(ACTIVE_USER_KEY, 'signed_out');
+      }
     };
 
     supabase.auth.getSession().then(({ data }) => {
@@ -349,15 +367,44 @@ export const AuthProvider: React.FC<{
     if (!supabase) {
       throw new Error('Supabase non configuré. Utilisez la connexion locale ou configurez vos clés dans Paramètres.');
     }
+    const normalizedEmail = email.trim().toLowerCase();
+    const localLock = getAuthLockStatus('login', normalizedEmail);
+    if (localLock.locked) {
+      throw new Error(
+        `Trop de tentatives de connexion échouées. Compte verrouillé pendant ${formatLockCountdown(localLock.remainingSeconds)}.`
+      );
+    }
+    const serverCheck = await syncServerLoginGuard('check', normalizedEmail);
+    if (serverCheck?.locked) {
+      throw new Error(
+        `Trop de tentatives de connexion détectées. Veuillez patienter ${formatLockCountdown(serverCheck.remainingSeconds || 300)} avant de réessayer.`
+      );
+    }
+
     setIsLoading(true);
     explicitLoginPendingRef.current = true;
     try {
       const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
       if (error) {
         explicitLoginPendingRef.current = false;
+        const isNetwork = /failed to fetch|network|fetch|timeout|econnrefused/i.test(error.message || '');
+        if (!isNetwork) {
+          const nextLock = recordAuthFailure('login', normalizedEmail);
+          await syncServerLoginGuard('fail', normalizedEmail);
+          if (nextLock.locked) {
+            throw new Error(
+              `Trop de tentatives échouées (${nextLock.failedAttempts}). Accès temporairement bloqué pendant ${formatLockCountdown(nextLock.remainingSeconds)}.`
+            );
+          }
+          throw new Error(
+            `${error.message} (${nextLock.attemptsRemaining} tentative(s) restante(s) avant blocage de sécurité)`
+          );
+        }
         throw error;
       }
       if (data.user) {
+        clearAuthFailures('login', normalizedEmail);
+        syncServerLoginGuard('reset', normalizedEmail).catch(() => {});
         setSupabaseEmail(data.user.email || email.trim());
         setSupabaseUserId(data.user.id);
         const existing = await db.profiles.get(data.user.id);
@@ -374,20 +421,25 @@ export const AuthProvider: React.FC<{
             'Votre compte a été suspendu par le Super Admin. Veuillez contacter l’administrateur central.'
           );
         }
+        const cachedPasswordHash = await hashPasswordSecure(password).catch(() => undefined);
+        const now = new Date().toISOString();
         if (!existing) {
-          const now = new Date().toISOString();
           await db.profiles.put({
             id: data.user.id,
             full_name: String(data.user.user_metadata?.full_name || email.split('@')[0]),
             email: data.user.email || email.trim(),
             is_platform_super_admin: isStrictSuperAdmin,
+            ...(cachedPasswordHash ? { local_password_hash: cachedPasswordHash } : {}),
             created_at: now,
             updated_at: now,
           });
-        } else if (existing.is_platform_super_admin !== isStrictSuperAdmin) {
+        } else {
           await db.profiles.update(existing.id, {
-            is_platform_super_admin: isStrictSuperAdmin,
-            updated_at: new Date().toISOString(),
+            ...(existing.is_platform_super_admin !== isStrictSuperAdmin
+              ? { is_platform_super_admin: isStrictSuperAdmin }
+              : {}),
+            ...(cachedPasswordHash ? { local_password_hash: cachedPasswordHash } : {}),
+            updated_at: now,
           });
         }
         setActiveUserId(data.user.id);
@@ -406,6 +458,20 @@ export const AuthProvider: React.FC<{
           explicitLoginPendingRef.current = false;
           throw new Error(
             'Votre compte a été suspendu par le Super Admin. Veuillez contacter l’administrateur central.'
+          );
+        }
+        const memberships = await db.tenantUsers.where('user_id').equals(data.user.id).toArray();
+        if (
+          memberships.length > 0 &&
+          memberships.every((m) => !m.is_active) &&
+          !isStrictSuperAdmin
+        ) {
+          await supabase.auth.signOut().catch(() => {});
+          setActiveUserId(null);
+          localStorage.setItem(ACTIVE_USER_KEY, 'signed_out');
+          explicitLoginPendingRef.current = false;
+          throw new Error(
+            'Votre accès à l’entreprise a été désactivé par votre administrateur.'
           );
         }
       }
@@ -527,19 +593,65 @@ export const AuthProvider: React.FC<{
     }
   }, [markUserLoggedIn]);
 
-  const signInLocal = useCallback(async (email: string) => {
-    const found = await db.profiles.where('email').equals(email.trim()).first();
-    if (!found) {
-      throw new Error('Aucun compte trouvé avec cet e-mail.');
+  const signInLocal = useCallback(async (email: string, password?: string) => {
+    const cleanEmail = email.trim().toLowerCase();
+    const localLock = getAuthLockStatus('login', cleanEmail);
+    if (localLock.locked) {
+      throw new Error(
+        `Trop de tentatives de connexion échouées. Réessayez dans ${formatLockCountdown(localLock.remainingSeconds)}.`
+      );
     }
-    if (
-      found.is_suspended &&
-      !isPlatformSuperAdminEmail(found.email)
-    ) {
+
+    const allProfiles = await db.profiles.toArray();
+    const found = allProfiles.find((p) => p.email.trim().toLowerCase() === cleanEmail);
+    if (!found) {
+      const nextLock = recordAuthFailure('login', cleanEmail);
+      await syncServerLoginGuard('fail', cleanEmail);
+      if (nextLock.locked) {
+        throw new Error(
+          `Trop de tentatives échouées. Connexion bloquée pendant ${formatLockCountdown(nextLock.remainingSeconds)}.`
+        );
+      }
+      throw new Error(
+        `Aucun compte trouvé avec cet e-mail. (${nextLock.attemptsRemaining} tentative(s) restante(s))`
+      );
+    }
+    const isStrictSuperAdmin = isPlatformSuperAdminEmail(found.email);
+    if (found.is_suspended && !isStrictSuperAdmin) {
       throw new Error(
         'Votre compte a été suspendu par le Super Admin. Veuillez contacter l’administrateur central.'
       );
     }
+    const memberships = await db.tenantUsers.where('user_id').equals(found.id).toArray();
+    if (
+      memberships.length > 0 &&
+      memberships.every((m) => !m.is_active) &&
+      !isStrictSuperAdmin
+    ) {
+      throw new Error(
+        'Votre accès à l’entreprise a été désactivé par votre administrateur.'
+      );
+    }
+    if (found.local_password_hash) {
+      if (!password || !password.trim()) {
+        throw new Error('Veuillez saisir votre mot de passe.');
+      }
+      const isValid = await verifyPasswordSecure(password, found.local_password_hash);
+      if (!isValid) {
+        const nextLock = recordAuthFailure('login', cleanEmail);
+        await syncServerLoginGuard('fail', cleanEmail);
+        if (nextLock.locked) {
+          throw new Error(
+            `Mot de passe incorrect. Trop d'essais : accès bloqué pendant ${formatLockCountdown(nextLock.remainingSeconds)}.`
+          );
+        }
+        throw new Error(
+          `Mot de passe incorrect. (${nextLock.attemptsRemaining} tentative(s) restante(s) avant blocage)`
+        );
+      }
+    }
+    clearAuthFailures('login', cleanEmail);
+    syncServerLoginGuard('reset', cleanEmail).catch(() => {});
     setActiveUserId(found.id);
     localStorage.setItem(ACTIVE_USER_KEY, found.id);
     markUserLoggedIn();
@@ -573,6 +685,12 @@ export const AuthProvider: React.FC<{
 
   const unlockWithPin = useCallback(
     async (tenantId: string, pin: string): Promise<{ switched: boolean; userName: string }> => {
+      const pinLock = getAuthLockStatus('pin', tenantId);
+      if (pinLock.locked) {
+        throw new Error(
+          `Trop de codes PIN incorrects. Terminal bloqué pendant ${formatLockCountdown(pinLock.remainingSeconds)}.`
+        );
+      }
       const cleanPin = pin.trim();
       if (!cleanPin) {
         throw new Error('Code PIN requis.');
@@ -582,12 +700,21 @@ export const AuthProvider: React.FC<{
         (m) => m.is_active && (m.pin_code || '').trim() === cleanPin
       );
       if (!matched) {
-        throw new Error('Code PIN inconnu ou collaborateur inactif.');
+        const nextPinLock = recordAuthFailure('pin', tenantId);
+        if (nextPinLock.locked) {
+          throw new Error(
+            `Trop de codes PIN incorrects. Verrouillage de sécurité pendant ${formatLockCountdown(nextPinLock.remainingSeconds)}.`
+          );
+        }
+        throw new Error(
+          `Code PIN inconnu ou collaborateur inactif (${nextPinLock.attemptsRemaining} essai(s) restant(s)).`
+        );
       }
       const nextProfile = await db.profiles.get(matched.user_id);
       if (!nextProfile) {
         throw new Error('Profil utilisateur introuvable.');
       }
+      clearAuthFailures('pin', tenantId);
 
       const prevUserId = activeUserId;
       const prevName = user?.full_name || 'Opérateur';

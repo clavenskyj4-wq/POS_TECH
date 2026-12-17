@@ -3,6 +3,7 @@ import { Lock, Delete, ShieldCheck, LogOut, AlertCircle, UserCheck, Unlock } fro
 import { ROLE_BADGE_LABELS, useAuth } from '../../contexts/AuthContext';
 import { useTenant } from '../../contexts/TenantContext';
 import { useToast } from '../../contexts/ToastContext';
+import { formatLockCountdown, getAuthLockStatus, type AuthLockStatus } from '../../utils/loginSecurity';
 
 export const TerminalLockModal: React.FC = () => {
   const { activeTenant, activeTenantId } = useTenant();
@@ -23,6 +24,9 @@ export const TerminalLockModal: React.FC = () => {
   const [clock, setClock] = useState(() =>
     new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })
   );
+  const [pinLockStatus, setPinLockStatus] = useState<AuthLockStatus>(() =>
+    getAuthLockStatus('pin', activeTenantId)
+  );
 
   useEffect(() => {
     if (!isTerminalLocked) {
@@ -30,11 +34,14 @@ export const TerminalLockModal: React.FC = () => {
       setError(null);
       return;
     }
+    const refresh = () => setPinLockStatus(getAuthLockStatus('pin', activeTenantId));
+    refresh();
     const timer = window.setInterval(() => {
       setClock(new Date().toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));
-    }, 15_000);
+      refresh();
+    }, 1000);
     return () => window.clearInterval(timer);
-  }, [isTerminalLocked]);
+  }, [isTerminalLocked, activeTenantId]);
 
   if (!isTerminalLocked) return null;
 
@@ -59,6 +66,7 @@ export const TerminalLockModal: React.FC = () => {
     try {
       const res = await unlockWithPin(activeTenantId, pin.trim());
       setPin('');
+      setPinLockStatus(getAuthLockStatus('pin', activeTenantId));
       showToast(
         res.switched ? 'Changement de caissier effectué' : 'Poste déverrouillé',
         res.switched
@@ -67,6 +75,7 @@ export const TerminalLockModal: React.FC = () => {
         'success'
       );
     } catch (err) {
+      setPinLockStatus(getAuthLockStatus('pin', activeTenantId));
       setError(err instanceof Error ? err.message : 'Code PIN invalide.');
       setPin('');
     } finally {
@@ -123,15 +132,17 @@ export const TerminalLockModal: React.FC = () => {
             <input
               type="password"
               inputMode="numeric"
+              pattern="[0-9]*"
               autoFocus
+              disabled={pinLockStatus.locked}
               maxLength={12}
               value={pin}
               onChange={(e) => {
                 setError(null);
-                setPin(e.target.value.replace(/\s/g, ''));
+                setPin(e.target.value.replace(/\D/g, ''));
               }}
               placeholder="••••"
-              className="w-full text-center tracking-[0.4em] text-2xl font-extrabold text-[#071F49] rounded-2xl border-2 border-slate-200 focus:border-[#0875F9] focus:outline-none py-3 bg-slate-50"
+              className="w-full text-center tracking-[0.4em] text-2xl font-extrabold text-[#071F49] rounded-2xl border-2 border-slate-200 focus:border-[#0875F9] focus:outline-none py-3 bg-slate-50 disabled:opacity-50"
             />
           </div>
 
@@ -174,20 +185,28 @@ export const TerminalLockModal: React.FC = () => {
             </button>
           </div>
 
-          {error && (
+          {(pinLockStatus.locked || error) && (
             <div className="flex items-center gap-2 rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-xs font-semibold text-[#EF4444]">
               <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
+              <span>
+                {pinLockStatus.locked
+                  ? `Trop d'essais PIN : déverrouillage bloqué pendant ${formatLockCountdown(pinLockStatus.remainingSeconds)}.`
+                  : error}
+              </span>
             </div>
           )}
 
           <button
             type="submit"
-            disabled={submitting}
+            disabled={submitting || pinLockStatus.locked}
             className="w-full flex items-center justify-center gap-2 py-3 rounded-xl bg-[#0875F9] hover:bg-[#0662D4] text-white text-sm font-bold shadow-sm disabled:opacity-60 transition-colors"
           >
             <ShieldCheck className="w-4 h-4" />
-            {submitting ? 'Vérification...' : 'Déverrouiller / Basculer de session'}
+            {pinLockStatus.locked
+              ? `Bloqué (${formatLockCountdown(pinLockStatus.remainingSeconds)})`
+              : submitting
+                ? 'Vérification...'
+                : 'Déverrouiller / Basculer de session'}
           </button>
 
           {!hasConfiguredPins && (

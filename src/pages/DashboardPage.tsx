@@ -37,6 +37,7 @@ import {
   UserCog,
   BadgePercent,
   FileSearch,
+  IdCard,
   X,
 } from 'lucide-react';
 import {
@@ -488,6 +489,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     keywords: string;
     icon: React.FC<{ className?: string }>;
     requiredPerm?: PermissionCode;
+    requiredAnyPerm?: PermissionCode[];
   }[] = [
     { id: 'pos', label: 'Point de Vente (Caisse)', keywords: 'caisse vendre ticket panier pos', icon: ShoppingCart, requiredPerm: 'pos.sell' },
     { id: 'sales', label: 'Ventes & Factures', keywords: 'ventes factures recus paiements', icon: Receipt, requiredPerm: 'sales.view' },
@@ -496,16 +498,25 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     { id: 'categories', label: 'Catégories', keywords: 'categories rayons familles', icon: LayoutGrid, requiredPerm: 'products.view' },
     { id: 'stock', label: 'Stock & Inventaire', keywords: 'stock inventaire lots fefo transfert', icon: HardDrive, requiredPerm: 'products.view' },
     { id: 'promotions', label: 'Promotions & Tarifs', keywords: 'promotions remises rabais tarifs', icon: BadgePercent, requiredPerm: 'promotions.manage' },
-    { id: 'customers', label: 'Clients & Fidélité', keywords: 'clients credit dette fidelite points', icon: Users },
-    { id: 'suppliers', label: 'Fournisseurs', keywords: 'fournisseurs contacts dettes', icon: Truck },
-    { id: 'purchases', label: 'Achats & Approvisionnements', keywords: 'achats commandes reception', icon: ShoppingBag },
-    { id: 'treasury', label: 'Trésorerie & Dépenses', keywords: 'tresorerie caisse depenses sessions', icon: Wallet },
-    { id: 'mobile_money', label: 'MonCash / NatCash', keywords: 'moncash natcash mobile money depot retrait transfert', icon: Smartphone },
-    { id: 'reports', label: 'Rapports & Exportations', keywords: 'rapports pdf excel tva marges', icon: PieChartIcon },
-    { id: 'users', label: 'Utilisateurs & Rôles', keywords: 'utilisateurs equipe pin roles caissier', icon: UserCog },
+    { id: 'customers', label: 'Clients & Fidélité', keywords: 'clients credit dette fidelite points', icon: Users, requiredPerm: 'customers.write' },
+    { id: 'suppliers', label: 'Fournisseurs', keywords: 'fournisseurs contacts dettes', icon: Truck, requiredPerm: 'suppliers.write' },
+    { id: 'purchases', label: 'Achats & Approvisionnements', keywords: 'achats commandes reception', icon: ShoppingBag, requiredPerm: 'purchases.write' },
+    { id: 'treasury', label: 'Trésorerie & Dépenses', keywords: 'tresorerie caisse depenses sessions', icon: Wallet, requiredAnyPerm: ['treasury.write', 'pos.sell'] },
+    { id: 'mobile_money', label: 'MonCash / NatCash', keywords: 'moncash natcash mobile money depot retrait transfert', icon: Smartphone, requiredAnyPerm: ['treasury.write', 'pos.sell'] },
+    { id: 'reports', label: 'Rapports & Exportations', keywords: 'rapports pdf excel tva marges', icon: PieChartIcon, requiredPerm: 'reports.export' },
+    { id: 'hr', label: 'Ressources Humaines (RH)', keywords: 'rh employes personnel salaires paie conges presences', icon: IdCard, requiredPerm: 'hr.manage' },
+    { id: 'users', label: 'Utilisateurs & Rôles', keywords: 'utilisateurs equipe pin roles caissier', icon: UserCog, requiredPerm: 'users.manage' },
     { id: 'audit', label: "Journal d'Audit", keywords: 'audit logs historique securite', icon: FileSearch, requiredPerm: 'audit.view' },
-    { id: 'settings', label: 'Paramètres Entreprise', keywords: 'parametres devise tva recu logo supabase', icon: Settings },
+    { id: 'settings', label: 'Paramètres Entreprise', keywords: 'parametres devise tva recu logo supabase', icon: Settings, requiredPerm: 'settings.manage' },
   ];
+
+  const accessibleModules = SYSTEM_MODULES.filter((m) => {
+    if (m.requiredPerm) return hasPermission(m.requiredPerm);
+    if (m.requiredAnyPerm && m.requiredAnyPerm.length > 0) {
+      return m.requiredAnyPerm.some((p) => hasPermission(p));
+    }
+    return true;
+  });
 
   const navigateFromSearch = (mod: AppModuleId, requiredPerm?: PermissionCode) => {
     if (requiredPerm && !hasPermission(requiredPerm)) {
@@ -528,7 +539,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     const matchText = (...fields: (string | number | undefined | null)[]) =>
       fields.some((f) => f !== undefined && f !== null && String(f).toLowerCase().includes(q));
 
-    const modules = SYSTEM_MODULES.filter((m) => matchText(m.label, m.keywords)).slice(0, 6);
+    const modules = accessibleModules.filter((m) => matchText(m.label, m.keywords)).slice(0, 6);
     const matchedProducts = products
       .filter((p) => matchText(p.name, p.sku, p.barcode, p.description))
       .slice(0, 6);
@@ -1338,7 +1349,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
                 Accès rapide aux modules du système
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {SYSTEM_MODULES.slice(0, 8).map((mod) => {
+                {accessibleModules.slice(0, 8).map((mod) => {
                   const Icon = mod.icon;
                   return (
                     <button

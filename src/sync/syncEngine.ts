@@ -109,6 +109,25 @@ function sanitizeRecordForSupabase(
     if (!clean.customer_id) clean.customer_id = null;
     if (!clean.store_id) clean.store_id = null;
     if (!clean.converted_sale_id) clean.converted_sale_id = null;
+  } else if (tableName === 'employees') {
+    if (!clean.store_id) clean.store_id = null;
+    if (!clean.linked_user_id) clean.linked_user_id = null;
+  } else if (tableName === 'employee_attendances') {
+    if (clean.recorded_by) {
+      clean.recorded_by = sanitizeActorId(clean.recorded_by as string | undefined, authUserId);
+    } else {
+      clean.recorded_by = null;
+    }
+  } else if (tableName === 'employee_leaves') {
+    if (!clean.approved_at) clean.approved_at = null;
+  } else if (tableName === 'employee_payrolls') {
+    if (clean.created_by) {
+      clean.created_by = sanitizeActorId(clean.created_by as string | undefined, authUserId);
+    } else {
+      clean.created_by = null;
+    }
+    if (!clean.paid_at) clean.paid_at = null;
+    if (!clean.expense_id) clean.expense_id = null;
   } else if (
     tableName === 'stock_movements' ||
     tableName === 'cash_transactions' ||
@@ -225,6 +244,10 @@ export async function pullTenantFromSupabase(tenantId: string): Promise<{ pulled
       transfersRes,
       transferItemsRes,
       quotesRes,
+      employeesRes,
+      attendancesRes,
+      leavesRes,
+      payrollsRes,
       setRes,
     ] = await Promise.all([
       supabase.from('categories').select('*').eq('tenant_id', tenantId),
@@ -256,6 +279,10 @@ export async function pullTenantFromSupabase(tenantId: string): Promise<{ pulled
       supabase.from('stock_transfers').select('*').eq('tenant_id', tenantId),
       supabase.from('stock_transfer_items').select('*').eq('tenant_id', tenantId),
       supabase.from('quotes').select('*').eq('tenant_id', tenantId),
+      supabase.from('employees').select('*').eq('tenant_id', tenantId),
+      supabase.from('employee_attendances').select('*').eq('tenant_id', tenantId),
+      supabase.from('employee_leaves').select('*').eq('tenant_id', tenantId),
+      supabase.from('employee_payrolls').select('*').eq('tenant_id', tenantId),
       supabase.from('tenant_settings').select('*').eq('tenant_id', tenantId).maybeSingle(),
     ]);
 
@@ -380,6 +407,22 @@ export async function pullTenantFromSupabase(tenantId: string): Promise<{ pulled
       await db.quotes.bulkPut(quotesRes.data);
       pulled += quotesRes.data.length;
     }
+    if (employeesRes.data?.length) {
+      await db.employees.bulkPut(employeesRes.data);
+      pulled += employeesRes.data.length;
+    }
+    if (attendancesRes.data?.length) {
+      await db.employeeAttendances.bulkPut(attendancesRes.data);
+      pulled += attendancesRes.data.length;
+    }
+    if (leavesRes.data?.length) {
+      await db.employeeLeaves.bulkPut(leavesRes.data);
+      pulled += leavesRes.data.length;
+    }
+    if (payrollsRes.data?.length) {
+      await db.employeePayrolls.bulkPut(payrollsRes.data);
+      pulled += payrollsRes.data.length;
+    }
     if (setRes.data) {
       await db.tenantSettings.put(setRes.data);
       pulled += 1;
@@ -452,6 +495,10 @@ export async function pushTenantSnapshotToSupabase(tenantId: string): Promise<{ 
       stockTransfers,
       stockTransferItems,
       quotes,
+      employees,
+      employeeAttendances,
+      employeeLeaves,
+      employeePayrolls,
     ] = await Promise.all([
       db.tenants.get(tenantId),
       db.tenantSettings.where('tenant_id').equals(tenantId).first(),
@@ -484,6 +531,10 @@ export async function pushTenantSnapshotToSupabase(tenantId: string): Promise<{ 
       db.stockTransfers.where('tenant_id').equals(tenantId).toArray(),
       db.stockTransferItems.where('tenant_id').equals(tenantId).toArray(),
       db.quotes.where('tenant_id').equals(tenantId).toArray(),
+      db.employees.where('tenant_id').equals(tenantId).toArray(),
+      db.employeeAttendances.where('tenant_id').equals(tenantId).toArray(),
+      db.employeeLeaves.where('tenant_id').equals(tenantId).toArray(),
+      db.employeePayrolls.where('tenant_id').equals(tenantId).toArray(),
     ]);
 
     if (tenant) {
@@ -691,6 +742,38 @@ export async function pushTenantSnapshotToSupabase(tenantId: string): Promise<{ 
       const { error } = await supabase.from('quotes').upsert(cleanQuotes, { onConflict: 'id' });
       if (error) throw error;
       pushed += cleanQuotes.length;
+    }
+    if (employees.length) {
+      const cleanEmps = employees.map((emp) =>
+        sanitizeRecordForSupabase('employees', emp as unknown as Record<string, unknown>, authUserId)
+      );
+      const { error } = await supabase.from('employees').upsert(cleanEmps, { onConflict: 'id' });
+      if (error) throw error;
+      pushed += cleanEmps.length;
+    }
+    if (employeeAttendances.length) {
+      const cleanAtts = employeeAttendances.map((att) =>
+        sanitizeRecordForSupabase('employee_attendances', att as unknown as Record<string, unknown>, authUserId)
+      );
+      const { error } = await supabase.from('employee_attendances').upsert(cleanAtts, { onConflict: 'id' });
+      if (error) throw error;
+      pushed += cleanAtts.length;
+    }
+    if (employeeLeaves.length) {
+      const cleanLeaves = employeeLeaves.map((lv) =>
+        sanitizeRecordForSupabase('employee_leaves', lv as unknown as Record<string, unknown>, authUserId)
+      );
+      const { error } = await supabase.from('employee_leaves').upsert(cleanLeaves, { onConflict: 'id' });
+      if (error) throw error;
+      pushed += cleanLeaves.length;
+    }
+    if (employeePayrolls.length) {
+      const cleanPayrolls = employeePayrolls.map((pr) =>
+        sanitizeRecordForSupabase('employee_payrolls', pr as unknown as Record<string, unknown>, authUserId)
+      );
+      const { error } = await supabase.from('employee_payrolls').upsert(cleanPayrolls, { onConflict: 'id' });
+      if (error) throw error;
+      pushed += cleanPayrolls.length;
     }
 
     const nowIso = new Date().toISOString();
@@ -1093,17 +1176,29 @@ export async function syncRemoteTenantsAndAuth(): Promise<{
     supabase.from('tenants').select('*'),
     supabase.from('tenant_settings').select('*'),
     supabase.from('subscriptions').select('*'),
-    supabase.from('tenant_users').select('*').eq('user_id', authUser.id),
+    supabase.from('tenant_users').select('*'),
     supabase.from('profiles').select('*'),
   ]);
+
+  const existingProfiles = await db.profiles.toArray();
+  const existingPasswordHashMap = new Map<string, string>();
+  existingProfiles.forEach((p) => {
+    if (p.local_password_hash) {
+      existingPasswordHashMap.set(p.id, p.local_password_hash);
+    }
+  });
 
   const cleanTenants = (tenantsRes.data || []).filter((t) => t.id !== REMOVED_DEMO_TENANT_ID);
   const cleanProfiles = (profRes.data || [])
     .filter((p) => !DEMO_ONLY_USER_IDS.has(p.id))
-    .map((p) => ({
-      ...p,
-      is_platform_super_admin: isPlatformSuperAdminEmail(p.email),
-    }));
+    .map((p) => {
+      const preservedHash = existingPasswordHashMap.get(p.id);
+      return {
+        ...p,
+        is_platform_super_admin: isPlatformSuperAdminEmail(p.email),
+        ...(preservedHash ? { local_password_hash: preservedHash } : {}),
+      };
+    });
   const allowedTenantIds = new Set(cleanTenants.map((t) => t.id));
   const cleanSettings = (settingsRes.data || []).filter((s) => allowedTenantIds.has(s.tenant_id));
   const cleanSubs = (subsRes.data || []).filter((s) => allowedTenantIds.has(s.tenant_id));
@@ -1130,9 +1225,10 @@ export async function syncRemoteTenantsAndAuth(): Promise<{
     await cleanupKeepOnlyClavens(false);
   }
 
-  const memberTenantIds = new Set((tuRes.data || []).map((tu) => tu.tenant_id));
+  const ownMemberships = (tuRes.data || []).filter((tu) => tu.user_id === authUser.id);
+  const memberTenantIds = new Set(ownMemberships.map((tu) => tu.tenant_id));
   const firstMemberTenant = cleanTenants.find((t) => memberTenantIds.has(t.id));
-  const firstTenantId = firstMemberTenant?.id || (cleanTenants.length === 1 && tuRes.data?.length ? cleanTenants[0].id : undefined);
+  const firstTenantId = firstMemberTenant?.id || (cleanTenants.length === 1 && ownMemberships.length ? cleanTenants[0].id : undefined);
   if (firstTenantId) {
     await pullTenantFromSupabase(firstTenantId);
   }

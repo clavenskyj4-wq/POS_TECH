@@ -21,6 +21,7 @@ import {
   type EvaluatedTrialStatus,
 } from '../utils/trialSecurity';
 import { generateSmartTenantAlerts } from '../services/smartAlertService';
+import { dispatchApprovalRequestNotificationAndEmail } from '../services/approvalEmailService';
 import { isPlatformSuperAdminEmail } from '../utils/superAdminAuth';
 import type { PublicPlanCode, Store, Subscription, Tenant, TenantSettings } from '../types/database';
 
@@ -454,9 +455,23 @@ export const TenantProvider: React.FC<{
                 }
                 const updatedRemote = await db.tenants.get(createdId);
                 if (updatedRemote) {
+                  dispatchApprovalRequestNotificationAndEmail({
+                    tenant: updatedRemote,
+                    planCode: chosenPlan,
+                    note: input.approvalNote?.trim(),
+                    isOnline,
+                  }).catch(() => {});
                   switchTenant(updatedRemote.id);
                   return updatedRemote;
                 }
+              }
+              if (needsApproval) {
+                dispatchApprovalRequestNotificationAndEmail({
+                  tenant: createdRemote,
+                  planCode: chosenPlan,
+                  note: input.approvalNote?.trim(),
+                  isOnline,
+                }).catch(() => {});
               }
               switchTenant(createdRemote.id);
               return createdRemote;
@@ -617,6 +632,15 @@ export const TenantProvider: React.FC<{
         }
       );
 
+      if (needsApproval) {
+        dispatchApprovalRequestNotificationAndEmail({
+          tenant: newTenant,
+          planCode: chosenPlan,
+          note: input.approvalNote?.trim(),
+          isOnline,
+        }).catch(() => {});
+      }
+
       switchTenant(tenantId);
       return newTenant;
     },
@@ -670,6 +694,16 @@ export const TenantProvider: React.FC<{
         } catch {
           // Local update already succeeded
         }
+      }
+
+      const updatedTenant = await db.tenants.get(tenantId);
+      if (updatedTenant && updatedTenant.status === 'pending_approval') {
+        dispatchApprovalRequestNotificationAndEmail({
+          tenant: updatedTenant,
+          planCode: plan,
+          note: updatedTenant.approval_note || `Formule modifiée vers ${plan.toUpperCase()}`,
+          isOnline,
+        }).catch(() => {});
       }
     },
     [isOnline]

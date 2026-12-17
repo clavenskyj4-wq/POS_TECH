@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Home,
   ShoppingCart,
@@ -26,6 +26,7 @@ import {
   WifiOff,
   LogOut,
   Check,
+  CheckCircle2,
   ShieldCheck,
   Smartphone,
   PanelLeftClose,
@@ -39,6 +40,7 @@ import {
   FileSearch,
   RotateCcw,
   BadgePercent,
+  IdCard,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../offline/dexieDb';
@@ -59,6 +61,7 @@ import { RequiredMark, validateFormRequiredFields } from '../utils/formValidatio
 import { sanitizePhoneForStorage } from '../utils/countryCodes';
 import { TerminalLockModal } from '../components/common/TerminalLockModal';
 import { generateSmartTenantAlerts } from '../services/smartAlertService';
+import { syncTenantApprovalInbox } from '../services/approvalEmailService';
 import type { AppModuleId, PermissionCode } from '../types/database';
 
 interface MainLayoutProps {
@@ -71,12 +74,15 @@ interface MainLayoutProps {
 const SIDEBAR_COLLAPSED_KEY = 'pos_tech_sidebar_collapsed';
 const LEGACY_SIDEBAR_COLLAPSED_KEY = 'pos_pro_sidebar_collapsed';
 
-const NAV_ITEMS: {
+interface NavItemConfig {
   id: AppModuleId;
   label: string;
   icon: React.FC<{ className?: string }>;
   requiredPerm?: PermissionCode;
-}[] = [
+  requiredAnyPerm?: PermissionCode[];
+}
+
+const NAV_ITEMS: NavItemConfig[] = [
   { id: 'dashboard', label: 'Tableau de Bord', icon: Home },
   { id: 'pos', label: 'Point de Vente', icon: ShoppingCart, requiredPerm: 'pos.sell' },
   { id: 'sales', label: 'Ventes', icon: BarChart3, requiredPerm: 'sales.view' },
@@ -85,23 +91,19 @@ const NAV_ITEMS: {
   { id: 'categories', label: 'Catégories', icon: LayoutGrid, requiredPerm: 'products.view' },
   { id: 'stock', label: 'Stock', icon: Database, requiredPerm: 'products.view' },
   { id: 'promotions', label: 'Promotions & Tarifs', icon: BadgePercent, requiredPerm: 'promotions.manage' },
-  { id: 'customers', label: 'Clients', icon: Users },
-  { id: 'suppliers', label: 'Fournisseurs', icon: Truck },
-  { id: 'purchases', label: 'Achats', icon: ShoppingBag },
-  { id: 'treasury', label: 'Trésorerie', icon: Wallet },
-  { id: 'mobile_money', label: 'MonCash / NatCash', icon: Smartphone },
-  { id: 'reports', label: 'Rapports', icon: PieChart },
-  { id: 'users', label: 'Utilisateurs', icon: UserCog },
+  { id: 'customers', label: 'Clients', icon: Users, requiredPerm: 'customers.write' },
+  { id: 'suppliers', label: 'Fournisseurs', icon: Truck, requiredPerm: 'suppliers.write' },
+  { id: 'purchases', label: 'Achats', icon: ShoppingBag, requiredPerm: 'purchases.write' },
+  { id: 'treasury', label: 'Trésorerie', icon: Wallet, requiredAnyPerm: ['treasury.write', 'pos.sell'] },
+  { id: 'mobile_money', label: 'MonCash / NatCash', icon: Smartphone, requiredAnyPerm: ['treasury.write', 'pos.sell'] },
+  { id: 'reports', label: 'Rapports', icon: PieChart, requiredPerm: 'reports.export' },
+  { id: 'hr', label: 'Ressources Humaines', icon: IdCard, requiredPerm: 'hr.manage' },
+  { id: 'users', label: 'Utilisateurs', icon: UserCog, requiredPerm: 'users.manage' },
   { id: 'audit', label: "Journal d'Audit", icon: FileSearch, requiredPerm: 'audit.view' },
-  { id: 'settings', label: 'Paramètres', icon: Settings },
+  { id: 'settings', label: 'Paramètres', icon: Settings, requiredPerm: 'settings.manage' },
 ];
 
-const MOBILE_BOTTOM_NAV: {
-  id: AppModuleId;
-  label: string;
-  icon: React.FC<{ className?: string }>;
-  requiredPerm?: PermissionCode;
-}[] = [
+const MOBILE_BOTTOM_NAV: NavItemConfig[] = [
   { id: 'dashboard', label: 'Accueil', icon: Home },
   { id: 'pos', label: 'Caisse', icon: ShoppingCart, requiredPerm: 'pos.sell' },
   { id: 'sales', label: 'Ventes', icon: BarChart3, requiredPerm: 'sales.view' },
@@ -139,6 +141,16 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   const { showToast } = useToast();
   const [scanningAlerts, setScanningAlerts] = useState(false);
 
+  const isNavItemAllowed = (item: NavItemConfig) => {
+    if (item.requiredPerm) return hasPermission(item.requiredPerm);
+    if (item.requiredAnyPerm && item.requiredAnyPerm.length > 0) {
+      return item.requiredAnyPerm.some((perm) => hasPermission(perm));
+    }
+    return true;
+  };
+  const visibleNavItems = NAV_ITEMS.filter(isNavItemAllowed);
+  const visibleMobileNavItems = MOBILE_BOTTOM_NAV.filter(isNavItemAllowed);
+
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {
     const current = localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
@@ -156,6 +168,43 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [createTenantOpen, setCreateTenantOpen] = useState(false);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+
+  const tenantMenuRef = useRef<HTMLDivElement>(null);
+  const notifMenuRef = useRef<HTMLDivElement>(null);
+  const profileMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!tenantMenuOpen && !notifMenuOpen && !profileMenuOpen) return;
+
+    const handleOutside = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (tenantMenuOpen && tenantMenuRef.current && !tenantMenuRef.current.contains(target)) {
+        setTenantMenuOpen(false);
+      }
+      if (notifMenuOpen && notifMenuRef.current && !notifMenuRef.current.contains(target)) {
+        setNotifMenuOpen(false);
+      }
+      if (profileMenuOpen && profileMenuRef.current && !profileMenuRef.current.contains(target)) {
+        setProfileMenuOpen(false);
+      }
+    };
+
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setTenantMenuOpen(false);
+        setNotifMenuOpen(false);
+        setProfileMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('pointerdown', handleOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [tenantMenuOpen, notifMenuOpen, profileMenuOpen]);
 
   const [editMyProfileOpen, setEditMyProfileOpen] = useState(false);
   const [myProfileMode, setMyProfileMode] = useState<'file' | 'url'>('file');
@@ -195,7 +244,16 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     [activeTenantId]
   ) || [];
 
+  useEffect(() => {
+    if (isOnline && activeTenantId) {
+      syncTenantApprovalInbox(activeTenantId);
+    }
+  }, [isOnline, activeTenantId]);
+
   const unreadCount = notifications.filter((n) => !n.is_read).length;
+  const activeApprovalNotif = notifications.find(
+    (n) => !n.is_read && n.category === 'approval_active'
+  );
 
   const handleManualSync = async () => {
     if (!isOnline) {
@@ -399,19 +457,14 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
         {/* Navigation with subtle scrollbar on transparent background */}
         <nav className="sidebar-scrollbar flex-1 min-h-0 px-2.5 py-2.5 space-y-1 overflow-y-auto">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeModule === item.id;
-            const allowed = !item.requiredPerm || hasPermission(item.requiredPerm);
             return (
               <button
                 key={item.id}
                 title={`Ouvrir le module ${item.label}`}
                 onClick={() => {
-                  if (!allowed) {
-                    showToast('Accès restreint', `Votre rôle (${activeRole?.name}) ne permet pas d'accéder à ${item.label}.`, 'warning');
-                    return;
-                  }
                   onNavigate(item.id);
                   setMobileMenuOpen(false);
                 }}
@@ -420,9 +473,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 } ${
                   active
                     ? 'bg-[#0875F9] text-white shadow-md shadow-blue-500/20 font-semibold'
-                    : allowed
-                      ? 'text-[#071F49]/85 hover:bg-white/80 hover:text-[#0875F9]'
-                      : 'text-slate-400/70 cursor-not-allowed'
+                    : 'text-[#071F49]/85 hover:bg-white/80 hover:text-[#0875F9]'
                 }`}
               >
                 <Icon className="w-[18px] h-[18px] shrink-0" />
@@ -441,7 +492,11 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
           <button
             type="button"
             onClick={() => {
-              onNavigate('settings');
+              if (hasPermission('settings.manage')) {
+                onNavigate('settings');
+              } else {
+                showToast(planMeta.fullLabel, 'Abonnement géré par l’administrateur de l’entreprise.', 'info');
+              }
               setMobileMenuOpen(false);
             }}
             title={`${planMeta.fullLabel} — Ouvrir les paramètres`}
@@ -521,7 +576,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
             </button>
 
             {/* Tenant Selector */}
-            <div className="relative min-w-0 flex-initial max-w-[155px] sm:max-w-[195px] 2xl:max-w-[225px]">
+            <div ref={tenantMenuRef} className="relative min-w-0 flex-initial max-w-[155px] sm:max-w-[195px] 2xl:max-w-[225px]">
               <button
                 onClick={() => {
                   setTenantMenuOpen((v) => !v);
@@ -715,7 +770,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
             <PWAInstallButton />
 
             {/* Notifications */}
-            <div className="relative">
+            <div ref={notifMenuRef} className="relative">
               <button
                 onClick={() => {
                   setNotifMenuOpen((v) => !v);
@@ -782,11 +837,20 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                           key={n.id}
                           onClick={() => db.notifications.update(n.id, { is_read: true })}
                           className={`px-4 py-3 cursor-pointer hover:bg-slate-50 ${
-                            !n.is_read ? 'bg-blue-50/40' : ''
+                            n.category === 'approval_active' && !n.is_read
+                              ? 'bg-emerald-50/70'
+                              : !n.is_read
+                                ? 'bg-blue-50/40'
+                                : ''
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-[#071F49]">{n.title}</span>
+                            <span className="text-xs font-bold text-[#071F49] flex items-center gap-1.5">
+                              {n.category === 'approval_active' && (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                              )}
+                              {n.title}
+                            </span>
                             <span className="text-[10px] text-slate-400 shrink-0">
                               {formatRelativeTime(n.created_at)}
                             </span>
@@ -801,7 +865,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
             </div>
 
             {/* User Profile */}
-            <div className="relative">
+            <div ref={profileMenuRef} className="relative">
               <button
                 onClick={() => {
                   setProfileMenuOpen((v) => !v);
@@ -904,6 +968,28 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
           </div>
         </header>
 
+        {/* Active Approval Confirmation Banner */}
+        {activeApprovalNotif && !isPlatformOwner && (
+          <div className="bg-emerald-600 text-white px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs border-b border-emerald-700/40">
+            <div className="flex items-center gap-2 min-w-0">
+              <CheckCircle2 className="w-4 h-4 text-emerald-100 shrink-0" />
+              <span>
+                <span className="inline-block px-2 py-0.5 mr-2 rounded bg-white/20 text-[10px] font-extrabold uppercase tracking-wide">
+                  Approbation active
+                </span>
+                Votre espace <strong>« {activeTenant?.name} »</strong> est approuvé et pleinement actif. Un e-mail de confirmation POS_TECH vous a également été envoyé.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => db.notifications.update(activeApprovalNotif.id, { is_read: true })}
+              className="px-3 py-1 rounded-lg bg-white text-emerald-800 hover:bg-emerald-50 text-[11px] font-bold whitespace-nowrap shrink-0"
+            >
+              J&apos;ai compris
+            </button>
+          </div>
+        )}
+
         {/* 7-Day Free Trial Status Banner */}
         {trialStatus.isTrial && !trialStatus.isExpired && !isPlatformOwner && (
           <div className="bg-[#071B3B] text-white px-4 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs border-b border-white/10">
@@ -983,39 +1069,28 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar (4 core icons) */}
+      {/* Mobile Bottom Navigation Bar */}
       <nav
         aria-label="Navigation mobile rapide"
         className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-4px_20px_rgba(7,31,73,0.06)]"
       >
-        <div className="grid grid-cols-4 h-16 px-1">
-          {MOBILE_BOTTOM_NAV.map((item) => {
+        <div className="grid grid-flow-col auto-cols-fr h-16 px-1">
+          {visibleMobileNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeModule === item.id;
-            const allowed = !item.requiredPerm || hasPermission(item.requiredPerm);
             return (
               <button
                 key={item.id}
                 type="button"
                 title={`Ouvrir ${item.label}`}
                 onClick={() => {
-                  if (!allowed) {
-                    showToast(
-                      'Accès restreint',
-                      `Votre rôle (${activeRole?.name}) ne permet pas d'accéder à ${item.label}.`,
-                      'warning'
-                    );
-                    return;
-                  }
                   onNavigate(item.id);
                   setMobileMenuOpen(false);
                 }}
                 className={`flex flex-col items-center justify-center gap-1 rounded-xl mx-1 my-1 transition-colors ${
                   active
                     ? 'bg-[#0875F9]/10 text-[#0875F9] font-bold'
-                    : allowed
-                      ? 'text-slate-500 hover:text-[#071F49]'
-                      : 'text-slate-300 cursor-not-allowed'
+                    : 'text-slate-500 hover:text-[#071F49]'
                 }`}
               >
                 <Icon className="w-5 h-5 shrink-0" />

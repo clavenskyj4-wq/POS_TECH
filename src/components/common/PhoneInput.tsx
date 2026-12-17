@@ -6,6 +6,7 @@ import {
   getDialByCode,
   hasExplicitCountryCode,
   parsePhoneValue,
+  sanitizePhoneLocalInput,
 } from '../../utils/countryCodes';
 
 interface PhoneInputProps {
@@ -47,7 +48,15 @@ export const PhoneInput: React.FC<PhoneInputProps> = ({
       onChange(formatPhoneValue(detected.code, detected.number));
       return;
     }
-    onChange(formatPhoneValue(selectedCode, nextNumber));
+    const cleanLocal = sanitizePhoneLocalInput(nextNumber);
+    onChange(formatPhoneValue(selectedCode, cleanLocal));
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key.length === 1 && !/^[0-9\s-]$/.test(e.key)) {
+      e.preventDefault();
+    }
   };
 
   const activeDial = getDialByCode(selectedCode);
@@ -73,11 +82,17 @@ export const PhoneInput: React.FC<PhoneInputProps> = ({
         </span>
         <input
           type="tel"
+          inputMode="tel"
+          autoComplete="tel-national"
+          maxLength={20}
+          pattern="[0-9\s\-]{4,20}"
+          title="Chiffres uniquement (ex : 3712-3456)"
           required={required}
           value={parsed.number}
+          onKeyDown={handleKeyDown}
           onChange={(e) => handleNumberChange(e.target.value)}
           placeholder={placeholder}
-          className="flex-1 min-w-0 px-2.5 py-2 text-sm bg-transparent focus:outline-none"
+          className="flex-1 min-w-0 px-2.5 py-2 text-sm bg-transparent tabular-nums focus:outline-none"
         />
       </div>
     </div>

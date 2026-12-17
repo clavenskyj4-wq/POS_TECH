@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Plus, Shield, UserCheck, History, Pencil, ImagePlus, Trash2 } from 'lucide-react';
+import { Plus, Shield, UserCheck, History, Pencil, ImagePlus, Trash2, Eye, EyeOff, KeyRound } from 'lucide-react';
+import { createClient } from '@supabase/supabase-js';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../offline/dexieDb';
 import { useTenant } from '../contexts/TenantContext';
@@ -13,7 +14,10 @@ import { formatDateTime, generateUuid } from '../utils/formatters';
 import { compressImageFileToDataUrl } from '../utils/imageHelper';
 import { RequiredMark, validateFormRequiredFields } from '../utils/formValidation';
 import { sanitizePhoneForStorage } from '../utils/countryCodes';
-import { getSupabaseClient } from '../database/supabaseClient';
+import { isValidEmail, isValidPhoneNumber } from '../utils/validators';
+import { hashPasswordSecure } from '../utils/passwordHash';
+import { isPlatformSuperAdminEmail } from '../utils/superAdminAuth';
+import { getSupabaseClient, getSupabaseConfig } from '../database/supabaseClient';
 import { enqueueSyncOperation } from '../sync/syncEngine';
 import { buildAuditEntry, recordAuditEvent } from '../services/auditService';
 
@@ -34,6 +38,9 @@ export const UsersPage: React.FC = () => {
 
   const [tab, setTab] = useState<'users' | 'permissions' | 'audit'>('users');
   const [formError, setFormError] = useState<string | null>(null);
+  const [accountPassword, setAccountPassword] = useState('');
+  const [showAccountPassword, setShowAccountPassword] = useState(false);
+  const [savingUser, setSavingUser] = useState(false);
   const [toggleTarget, setToggleTarget] = useState<{
     tuId: string;
     name: string;
@@ -114,7 +121,7 @@ export const UsersPage: React.FC = () => {
 
   const handleSaveUser = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!canManage) return;
+    if (!canManage || savingUser) return;
     setFormError(null);
     const missingErr = validateFormRequiredFields(e.currentTarget);
     if (missingErr) {
@@ -122,142 +129,368 @@ export const UsersPage: React.FC = () => {
       showToast('Champs obligatoires', missingErr, 'error');
       return;
     }
+
     const now = new Date().toISOString();
     const form = userDraft.form;
-    const roleId = form.role_id || roles.find((r) => r.code === 'cashier')?.id || roles[0]?.id;
-    if (!roleId) {
-      setFormError('Veuillez sélectionner un rôle obligatoire (*).');
+    const cleanName = form.full_name.trim();
+    const cleanEmail = form.email.trim().toLowerCase();
+    const cleanPhone = sanitizePhoneForStorage(form.phone);
+    const cleanAvatar = form.avatar_url?.trim() || undefined;
+    const cleanPin = form.pin_code?.trim() || undefined;
+    const cleanPassword = accountPassword.trim();
+
+    if (!isValidEmail(cleanEmail)) {
+      const msg = 'Veuillez saisir une adresse e-mail valide.';
+      setFormError(msg);
+      showToast('Email invalide', msg, 'error');
       return;
     }
 
-    if (userDraft.editingId) {
-      const targetProfile = await db.profiles.get(userDraft.editingId);
-      const targetTu = tenantUsers.find((t) => t.user_id === userDraft.editingId);
-      const nextPin = form.pin_code?.trim();
-      const oldRoleName = roles.find((r) => r.id === targetTu?.role_id)?.name || '—';
-      const newRoleName = roles.find((r) => r.id === roleId)?.name || '—';
-      const roleChanged = Boolean(targetTu && targetTu.role_id !== roleId);
+    if (cleanPhone && !isValidPhoneNumber(cleanPhone)) {
+      const msg = 'Numéro de téléphone invalide (7 à 15 chiffres uniquement, aucun texte).';
+      setFormError(msg);
+      showToast('Téléphone invalide', msg, 'error');
+      return;
+    }
 
-      const editAudit = buildAuditEntry({
+    if (cleanPin && (!/^\d{4,12}$/.test(cleanPin))) {
+      const msg = 'Le code PIN doit contenir uniquement entre 4 et 12 chiffres.';
+      setFormError(msg);
+      showToast('Code PIN invalide', msg, 'error');
+      return;
+    }
+
+    if (isPlatformSuperAdminEmail(cleanEmail) && !isPlatformOwner) {
+      const msg = 'Cette adresse e-mail réservée ne peut pas être modifiée.';
+      setFormError(msg);
+      return;
+    }
+
+    const roleId = form.role_id || roles.find((r) => r.code === 'cashier')?.id || roles[0]?.id;
+    const selectedRole = roles.find((r) => r.id === roleId);
+    if (!roleId || (selectedRole?.code === 'super_admin' && !isPlatformOwner)) {
+      setFormError('Veuillez sélectionner un rôle autorisé (*).');
+      return;
+    }
+
+    setSavingUser(true);
+    try {
+      if (userDraft.editingId) {
+        if (cleanPassword.length > 0 && cleanPassword.length < 6) {
+          const msg = 'Le nouveau mot de passe doit contenir au moins 6 caractères.';
+          setFormError(msg);
+          showToast('Mot de passe trop court', msg, 'error');
+          return;
+        }
+
+        const targetProfile = await db.profiles.get(userDraft.editingId);
+        const targetTu = tenantUsers.find((t) => t.user_id === userDraft.editingId);
+        const nextPasswordHash = cleanPassword ? await hashPasswordSecure(cleanPassword) : undefined;
+        const oldRoleName = roles.find((r) => r.id === targetTu?.role_id)?.name || '—';
+        const newRoleName = selectedRole?.name || '—';
+        const roleChanged = Boolean(targetTu && targetTu.role_id !== roleId);
+
+        let remoteSyncNote: string | null = null;
+        if (isOnline) {
+          const supabase = getSupabaseClient();
+          const { data: sess } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
+          if (supabase && sess.session?.user) {
+            const rpcRes = await supabase.rpc('tenant_update_user_account', {
+              p_tenant_id: activeTenantId,
+              p_user_id: userDraft.editingId,
+              p_full_name: cleanName,
+              p_phone: cleanPhone || null,
+              p_role_id: roleId,
+              p_pin_code: cleanPin || null,
+              p_avatar_url: cleanAvatar ?? '',
+              p_new_password: cleanPassword || null,
+            });
+            if (rpcRes.error) {
+              const errMsg = rpcRes.error.message || '';
+              if (errMsg.includes('does not exist') || rpcRes.error.code === 'PGRST202') {
+                if (targetTu && (cleanPin || targetTu.role_id !== roleId)) {
+                  const supaPatch: Record<string, string> = {};
+                  if (targetTu.role_id !== roleId) supaPatch.role_id = roleId;
+                  if (cleanPin) supaPatch.pin_code = cleanPin;
+                  await supabase.from('tenant_users').update(supaPatch).eq('id', targetTu.id);
+                }
+                if (cleanPassword) {
+                  remoteSyncNote =
+                    'Mot de passe enregistré localement. Exécutez la migration 022 dans Supabase pour synchroniser le changement de mot de passe.';
+                }
+              } else {
+                throw new Error(errMsg);
+              }
+            }
+          }
+        }
+
+        const editAudit = buildAuditEntry({
+          tenantId: activeTenantId,
+          userId: user?.id || '',
+          userName: user?.full_name || 'Admin',
+          operationType: roleChanged ? 'role_change' : 'user_update',
+          action: roleChanged
+            ? `Changement rôle & profil : ${cleanName}`
+            : `Profil utilisateur modifié : ${cleanName}`,
+          entityType: 'user',
+          entityId: userDraft.editingId,
+          entityLabel: `${cleanName} (${cleanEmail})`,
+          oldValue: `${targetProfile?.full_name || ''} · Rôle : ${oldRoleName}`,
+          newValue: `${cleanName} · Rôle : ${newRoleName}${cleanPin ? ' · PIN mis à jour' : ''}${cleanPassword ? ' · Mot de passe mis à jour' : ''}`,
+          severity: roleChanged || Boolean(cleanPin) || Boolean(cleanPassword) ? 'warning' : 'info',
+          createdAt: now,
+        });
+
+        await db.transaction('rw', [db.profiles, db.tenantUsers, db.auditLogs], async () => {
+          if (targetProfile) {
+            await db.profiles.put({
+              ...targetProfile,
+              full_name: cleanName,
+              email: cleanEmail,
+              phone: cleanPhone,
+              avatar_url: cleanAvatar,
+              local_password_hash: nextPasswordHash || targetProfile.local_password_hash,
+              updated_at: now,
+            });
+          }
+          if (targetTu) {
+            const tuUpdate: { role_id?: string; pin_code?: string } = {};
+            if (targetTu.role_id !== roleId) tuUpdate.role_id = roleId;
+            if (cleanPin) tuUpdate.pin_code = cleanPin;
+            if (Object.keys(tuUpdate).length > 0) {
+              await db.tenantUsers.update(targetTu.id, tuUpdate);
+            }
+          }
+          await db.auditLogs.add(editAudit);
+        });
+
+        await enqueueSyncOperation({
+          tenantId: activeTenantId,
+          tableName: 'audit_logs',
+          operation: 'upsert',
+          recordId: editAudit.id,
+          payload: editAudit,
+        });
+
+        setAccountPassword('');
+        setShowAccountPassword(false);
+        clearDraft('user');
+        showToast(
+          'Profil mis à jour',
+          remoteSyncNote || 'Les informations et accès du collaborateur ont été enregistrés.',
+          remoteSyncNote ? 'warning' : 'success'
+        );
+        return;
+      }
+
+      // Création d'un nouveau compte utilisateur d'entreprise (mot de passe requis)
+      if (cleanPassword.length < 6) {
+        const msg = 'Veuillez définir un mot de passe d’au moins 6 caractères pour ce compte.';
+        setFormError(msg);
+        showToast('Mot de passe requis', msg, 'error');
+        return;
+      }
+
+      const passwordHash = await hashPasswordSecure(cleanPassword);
+      let userId = generateUuid();
+      let tenantUserId = generateUuid();
+      let remoteProvisioned = false;
+      let remoteWarning: string | null = null;
+
+      if (isOnline) {
+        const supabase = getSupabaseClient();
+        const supaCfg = getSupabaseConfig();
+        const { data: sess } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
+
+        if (supabase && sess.session?.user) {
+          const rpcRes = await supabase.rpc('tenant_create_user_account', {
+            p_tenant_id: activeTenantId,
+            p_full_name: cleanName,
+            p_email: cleanEmail,
+            p_password: cleanPassword,
+            p_phone: cleanPhone || null,
+            p_role_id: roleId,
+            p_pin_code: cleanPin || null,
+            p_avatar_url: cleanAvatar || null,
+          });
+
+          if (!rpcRes.error && rpcRes.data) {
+            const payload = rpcRes.data as { user_id?: string; tenant_user_id?: string };
+            if (payload.user_id) userId = payload.user_id;
+            if (payload.tenant_user_id) tenantUserId = payload.tenant_user_id;
+            remoteProvisioned = true;
+          } else if (rpcRes.error) {
+            const errMsg = rpcRes.error.message || '';
+            const isMissingRpc =
+              errMsg.includes('does not exist') ||
+              errMsg.includes('Could not find the function') ||
+              rpcRes.error.code === 'PGRST202' ||
+              rpcRes.error.code === '42883';
+
+            if (!isMissingRpc) {
+              throw new Error(errMsg);
+            }
+
+            // Fallback si la migration 022 n'a pas encore été exécutée dans Supabase
+            if (supaCfg) {
+              const ephemeralClient = createClient(supaCfg.url, supaCfg.anonKey, {
+                auth: {
+                  persistSession: false,
+                  autoRefreshToken: false,
+                  detectSessionInUrl: false,
+                },
+              });
+              const { data: signUpData, error: signUpErr } = await ephemeralClient.auth.signUp({
+                email: cleanEmail,
+                password: cleanPassword,
+                options: { data: { full_name: cleanName } },
+              });
+              if (signUpErr) {
+                throw new Error(signUpErr.message);
+              }
+              if (signUpData.user?.id) {
+                userId = signUpData.user.id;
+                const { data: tuUpsert, error: tuErr } = await supabase
+                  .from('tenant_users')
+                  .upsert(
+                    {
+                      id: tenantUserId,
+                      tenant_id: activeTenantId,
+                      user_id: userId,
+                      role_id: roleId,
+                      is_active: true,
+                      pin_code: cleanPin || null,
+                    },
+                    { onConflict: 'tenant_id,user_id' }
+                  )
+                  .select('id')
+                  .maybeSingle();
+                if (tuErr) {
+                  throw new Error(tuErr.message);
+                }
+                if (tuUpsert?.id) tenantUserId = tuUpsert.id;
+                remoteProvisioned = true;
+                if (!signUpData.session) {
+                  remoteWarning =
+                    'Compte créé sur Supabase. Si la confirmation par e-mail est activée, exécutez la migration 022 dans Supabase pour activer les comptes instantanément.';
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (!remoteProvisioned) {
+        const existingLocal = profiles.find((p) => p.email.trim().toLowerCase() === cleanEmail);
+        if (existingLocal) {
+          const alreadyInTenant = tenantUsers.some((tu) => tu.user_id === existingLocal.id);
+          if (alreadyInTenant) {
+            throw new Error('Un utilisateur avec cette adresse e-mail existe déjà dans cette entreprise.');
+          }
+          userId = existingLocal.id;
+        }
+      }
+
+      const assignedRoleName = selectedRole?.name || roleId;
+      const createAudit = buildAuditEntry({
         tenantId: activeTenantId,
         userId: user?.id || '',
         userName: user?.full_name || 'Admin',
-        operationType: roleChanged ? 'role_change' : 'user_update',
-        action: roleChanged
-          ? `Changement rôle & profil : ${form.full_name}`
-          : `Profil utilisateur modifié : ${form.full_name}`,
+        operationType: 'user_create',
+        action: `Nouvel utilisateur : ${cleanName}`,
         entityType: 'user',
-        entityId: userDraft.editingId,
-        entityLabel: `${form.full_name.trim()} (${form.email.trim().toLowerCase()})`,
-        oldValue: `${targetProfile?.full_name || ''} · Rôle : ${oldRoleName}`,
-        newValue: `${form.full_name.trim()} · Rôle : ${newRoleName}${nextPin ? ' · PIN mis à jour' : ''}`,
-        severity: roleChanged || Boolean(nextPin) ? 'warning' : 'info',
+        entityId: userId,
+        entityLabel: `${cleanName} (${cleanEmail})`,
+        newValue: `Rôle : ${assignedRoleName}`,
+        severity: 'info',
         createdAt: now,
       });
 
+      const existingProfileRecord = await db.profiles.get(userId);
+      const existingTuRecord = await db.tenantUsers
+        .where('[tenant_id+user_id]')
+        .equals([activeTenantId, userId])
+        .first();
+
       await db.transaction('rw', [db.profiles, db.tenantUsers, db.auditLogs], async () => {
-        if (targetProfile) {
-          await db.profiles.put({
-            ...targetProfile,
-            full_name: form.full_name.trim(),
-            email: form.email.trim().toLowerCase(),
-            phone: sanitizePhoneForStorage(form.phone),
-            avatar_url: form.avatar_url?.trim() || undefined,
-            updated_at: now,
-          });
-        }
-        if (targetTu) {
-          const tuUpdate: { role_id?: string; pin_code?: string } = {};
-          if (targetTu.role_id !== roleId) tuUpdate.role_id = roleId;
-          if (nextPin) tuUpdate.pin_code = nextPin;
-          if (Object.keys(tuUpdate).length > 0) {
-            await db.tenantUsers.update(targetTu.id, tuUpdate);
-          }
-        }
-        await db.auditLogs.add(editAudit);
+        await db.profiles.put({
+          id: userId,
+          full_name: cleanName,
+          email: cleanEmail,
+          phone: cleanPhone,
+          avatar_url: cleanAvatar,
+          local_password_hash: passwordHash,
+          is_platform_super_admin: isPlatformSuperAdminEmail(cleanEmail),
+          created_at: existingProfileRecord?.created_at || now,
+          updated_at: now,
+        });
+        await db.tenantUsers.put({
+          id: existingTuRecord?.id || tenantUserId,
+          tenant_id: activeTenantId,
+          user_id: userId,
+          role_id: roleId,
+          is_active: true,
+          pin_code: cleanPin,
+          created_at: existingTuRecord?.created_at || now,
+        });
+        await db.auditLogs.add(createAudit);
       });
+
       await enqueueSyncOperation({
         tenantId: activeTenantId,
         tableName: 'audit_logs',
         operation: 'upsert',
-        recordId: editAudit.id,
-        payload: editAudit,
+        recordId: createAudit.id,
+        payload: createAudit,
       });
-      if (isOnline && targetTu && (nextPin || targetTu.role_id !== roleId)) {
-        try {
-          const supabase = getSupabaseClient();
-          if (supabase) {
-            const supaPatch: Record<string, string> = {};
-            if (targetTu.role_id !== roleId) supaPatch.role_id = roleId;
-            if (nextPin) supaPatch.pin_code = nextPin;
-            await supabase.from('tenant_users').update(supaPatch).eq('id', targetTu.id);
-          }
-        } catch {
-          // ignore offline or unprovisioned remote sync errors
-        }
-      }
+
+      setAccountPassword('');
+      setShowAccountPassword(false);
       clearDraft('user');
-      showToast('Profil mis à jour', 'Les informations et la photo utilisateur ont été enregistrées.', 'success');
-      return;
+      showToast(
+        'Compte utilisateur créé',
+        remoteWarning ||
+          (remoteProvisioned
+            ? `${cleanName} peut maintenant se connecter à votre entreprise avec son e-mail et son mot de passe.`
+            : `${cleanName} a été ajouté localement avec son mot de passe pour cette entreprise.`),
+        remoteWarning ? 'warning' : 'success'
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Impossible d'enregistrer l'utilisateur.";
+      setFormError(msg);
+      showToast('Erreur utilisateur', msg, 'error');
+    } finally {
+      setSavingUser(false);
     }
-
-    const userId = generateUuid();
-    const assignedRoleName = roles.find((r) => r.id === roleId)?.name || roleId;
-    const createAudit = buildAuditEntry({
-      tenantId: activeTenantId,
-      userId: user?.id || '',
-      userName: user?.full_name || 'Admin',
-      operationType: 'user_create',
-      action: `Nouvel utilisateur : ${form.full_name.trim()}`,
-      entityType: 'user',
-      entityId: userId,
-      entityLabel: `${form.full_name.trim()} (${form.email.trim().toLowerCase()})`,
-      newValue: `Rôle : ${assignedRoleName}`,
-      severity: 'info',
-      createdAt: now,
-    });
-
-    await db.transaction('rw', [db.profiles, db.tenantUsers, db.auditLogs], async () => {
-      await db.profiles.add({
-        id: userId,
-        full_name: form.full_name.trim(),
-        email: form.email.trim().toLowerCase(),
-        phone: sanitizePhoneForStorage(form.phone),
-        avatar_url: form.avatar_url?.trim() || undefined,
-        is_platform_super_admin: false,
-        created_at: now,
-        updated_at: now,
-      });
-      await db.tenantUsers.add({
-        id: generateUuid(),
-        tenant_id: activeTenantId,
-        user_id: userId,
-        role_id: roleId,
-        is_active: true,
-        pin_code: form.pin_code?.trim() || undefined,
-        created_at: now,
-      });
-      await db.auditLogs.add(createAudit);
-    });
-    await enqueueSyncOperation({
-      tenantId: activeTenantId,
-      tableName: 'audit_logs',
-      operation: 'upsert',
-      recordId: createAudit.id,
-      payload: createAudit,
-    });
-
-    clearDraft('user');
-    showToast('Utilisateur ajouté', 'Le collaborateur a été rattaché à votre entreprise.', 'success');
   };
 
   const handleChangeUserRole = async (tuId: string, roleId: string) => {
     if (!canManage) return;
     const targetTu = tenantUsers.find((t) => t.id === tuId);
     const targetProf = targetTu ? profiles.find((p) => p.id === targetTu.user_id) : undefined;
+    if (isPlatformSuperAdminEmail(targetProf?.email) && !isPlatformOwner) {
+      showToast('Accès refusé', 'Le rôle du Super Admin est protégé.', 'error');
+      return;
+    }
+    const nextRole = roles.find((r) => r.id === roleId);
+    if (nextRole?.code === 'super_admin' && !isPlatformOwner) {
+      showToast('Accès refusé', 'Rôle Super Admin réservé.', 'error');
+      return;
+    }
     const oldRoleName = roles.find((r) => r.id === targetTu?.role_id)?.name || '—';
-    const newRoleName = roles.find((r) => r.id === roleId)?.name || '—';
+    const newRoleName = nextRole?.name || '—';
     await db.tenantUsers.update(tuId, { role_id: roleId });
+    if (isOnline) {
+      try {
+        const supabase = getSupabaseClient();
+        if (supabase) {
+          await supabase.from('tenant_users').update({ role_id: roleId }).eq('id', tuId);
+        }
+      } catch {
+        // ignore offline/remote errors
+      }
+    }
     await recordAuditEvent({
       tenantId: activeTenantId,
       userId: user?.id || '',
@@ -278,7 +511,21 @@ export const UsersPage: React.FC = () => {
     if (!canManage) return;
     const targetTu = tenantUsers.find((t) => t.id === tuId);
     const targetProf = targetTu ? profiles.find((p) => p.id === targetTu.user_id) : undefined;
+    if (isPlatformSuperAdminEmail(targetProf?.email) && current) {
+      showToast('Accès refusé', 'Impossible de désactiver le compte Super Admin.', 'error');
+      return;
+    }
     await db.tenantUsers.update(tuId, { is_active: !current });
+    if (isOnline) {
+      try {
+        const supabase = getSupabaseClient();
+        if (supabase) {
+          await supabase.from('tenant_users').update({ is_active: !current }).eq('id', tuId);
+        }
+      } catch {
+        // ignore offline/remote errors
+      }
+    }
     await recordAuditEvent({
       tenantId: activeTenantId,
       userId: user?.id || '',
@@ -335,16 +582,20 @@ export const UsersPage: React.FC = () => {
               type="button"
               onClick={() => {
                 setFormError(null);
+                setAccountPassword('');
+                setShowAccountPassword(false);
+                const defaultCashierRoleId =
+                  roles.find((r) => r.code === 'cashier')?.id || roles[0]?.id || '';
                 if (drafts.user && (drafts.user.form.full_name || drafts.user.form.email)) {
                   setDraft('user', (prev) => ({
                     modalOpen: true,
-                    form: prev?.form || { ...EMPTY_USER_FORM, role_id: roles[3]?.id || '' },
+                    form: prev?.form || { ...EMPTY_USER_FORM, role_id: defaultCashierRoleId },
                   }));
                   return;
                 }
                 setDraft('user', {
                   modalOpen: true,
-                  form: { ...EMPTY_USER_FORM, role_id: roles[3]?.id || '' },
+                  form: { ...EMPTY_USER_FORM, role_id: defaultCashierRoleId },
                 });
               }}
               title="Créer et rattacher un nouveau collaborateur à l'entreprise"
@@ -432,6 +683,8 @@ export const UsersPage: React.FC = () => {
                             type="button"
                             onClick={() => {
                               setFormError(null);
+                              setAccountPassword('');
+                              setShowAccountPassword(false);
                               setDraft('user', {
                                 modalOpen: true,
                                 editingId: prof.id,
@@ -566,6 +819,8 @@ export const UsersPage: React.FC = () => {
         isOpen={userDraft.modalOpen}
         onClose={() => {
           setFormError(null);
+          setAccountPassword('');
+          setShowAccountPassword(false);
           clearDraft('user');
         }}
         title={userDraft.editingId ? 'Modifier le profil utilisateur' : 'Nouvel utilisateur'}
@@ -683,10 +938,52 @@ export const UsersPage: React.FC = () => {
             <input
               type="email"
               required
+              readOnly={Boolean(userDraft.editingId)}
               value={userDraft.form.email}
               onChange={(e) => updateUserForm({ email: e.target.value })}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              className={`w-full rounded-xl border border-slate-300 px-3 py-2 text-sm ${
+                userDraft.editingId ? 'bg-slate-50 text-slate-500 cursor-not-allowed' : ''
+              }`}
             />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              {userDraft.editingId ? (
+                'Nouveau mot de passe de connexion (optionnel)'
+              ) : (
+                <>
+                  Mot de passe de connexion <RequiredMark />
+                </>
+              )}
+            </label>
+            <div className="relative">
+              <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type={showAccountPassword ? 'text' : 'password'}
+                required={!userDraft.editingId}
+                minLength={6}
+                autoComplete="new-password"
+                placeholder={
+                  userDraft.editingId
+                    ? 'Laisser vide pour conserver le mot de passe actuel'
+                    : 'Minimum 6 caractères'
+                }
+                value={accountPassword}
+                onChange={(e) => setAccountPassword(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 pl-9 pr-10 py-2 text-sm"
+              />
+              <button
+                type="button"
+                onClick={() => setShowAccountPassword((v) => !v)}
+                aria-label={showAccountPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-[#071F49]"
+              >
+                {showAccountPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-400 mt-1">
+              Permet à ce collaborateur de se connecter sur <span className="font-semibold">/connexion</span> avec son compte entreprise.
+            </p>
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">Téléphone</label>
@@ -721,6 +1018,7 @@ export const UsersPage: React.FC = () => {
             <input
               type="password"
               inputMode="numeric"
+              pattern="[0-9]{4,12}"
               maxLength={12}
               placeholder={
                 userDraft.editingId
@@ -728,8 +1026,8 @@ export const UsersPage: React.FC = () => {
                   : 'Ex : 4 à 8 chiffres'
               }
               value={userDraft.form.pin_code || ''}
-              onChange={(e) => updateUserForm({ pin_code: e.target.value.replace(/\s/g, '') })}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+              onChange={(e) => updateUserForm({ pin_code: e.target.value.replace(/\D/g, '') })}
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm tabular-nums"
             />
           </div>
           {formError && (
@@ -742,6 +1040,8 @@ export const UsersPage: React.FC = () => {
               type="button"
               onClick={() => {
                 setFormError(null);
+                setAccountPassword('');
+                setShowAccountPassword(false);
                 clearDraft('user');
               }}
               title="Fermer sans enregistrer les modifications"
@@ -751,10 +1051,15 @@ export const UsersPage: React.FC = () => {
             </button>
             <button
               type="submit"
+              disabled={savingUser}
               title={userDraft.editingId ? 'Enregistrer les modifications du collaborateur' : 'Créer et activer ce compte utilisateur'}
-              className="px-4 py-2 rounded-xl bg-[#0875F9] text-white text-xs font-bold"
+              className="px-4 py-2 rounded-xl bg-[#0875F9] disabled:opacity-60 text-white text-xs font-bold"
             >
-              {userDraft.editingId ? 'Enregistrer' : "Créer l'utilisateur"}
+              {savingUser
+                ? 'Enregistrement...'
+                : userDraft.editingId
+                  ? 'Enregistrer'
+                  : "Créer l'utilisateur"}
             </button>
           </div>
         </form>

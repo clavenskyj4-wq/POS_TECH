@@ -131,7 +131,7 @@ export const OnboardingWorkspacePage: React.FC = () => {
       });
       showToast(
         'Demande envoyée au Super Admin',
-        'Votre espace vierge a été créé et est en attente de vérification et d’approbation.',
+        'Votre espace vierge a été créé. Le Super Admin a reçu une notification et un e-mail de demande d’approbation.',
         'success'
       );
     } catch (err) {
@@ -154,8 +154,8 @@ export const OnboardingWorkspacePage: React.FC = () => {
       const latest = await db.tenants.get(activeTenant.id);
       if (latest && latest.status !== 'pending_approval' && latest.status !== 'suspended') {
         showToast(
-          'Accès approuvé !',
-          `Votre espace « ${latest.name} » est activé.`,
+          'Approbation active !',
+          `Votre espace « ${latest.name} » est approuvé et actif. Un e-mail de confirmation vous a été envoyé.`,
           'success'
         );
       } else if (latest?.status === 'suspended') {
@@ -620,11 +620,11 @@ export const OnboardingWorkspacePage: React.FC = () => {
               <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-xs text-slate-600 flex items-start gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-[#0866E9] shrink-0 mt-0.5" />
                 <span>
-                  Pour accélérer la validation, contactez le Super Admin à{' '}
+                  Le Super Admin a reçu une notification et un e-mail de demande d&apos;approbation à{' '}
                   <a href={`mailto:${PLATFORM_SUPER_ADMIN_EMAIL}`} className="font-bold text-[#0866E9] underline">
                     {PLATFORM_SUPER_ADMIN_EMAIL}
-                  </a>{' '}
-                  avec votre clé de licence ci-dessus.
+                  </a>
+                  . Dès validation, vous recevrez un e-mail officiel confirmant que votre approbation est active.
                 </span>
               </div>
 

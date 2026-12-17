@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Lock, Mail, ArrowRight, ArrowLeft, Clock, Database } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Lock, Mail, ArrowRight, ArrowLeft, Clock, Database, Eye, EyeOff, ShieldAlert } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTenant } from '../contexts/TenantContext';
 import {
@@ -12,6 +12,12 @@ import { RequiredMark, validateFormRequiredFields } from '../utils/formValidatio
 import { PWAInstallButton } from '../components/common/PWAInstallButton';
 import { GoogleSignInButton } from '../components/common/GoogleSignInButton';
 import { isPlatformSuperAdminEmail } from '../utils/superAdminAuth';
+import {
+  formatLockCountdown,
+  getAuthLockStatus,
+  syncServerLoginGuard,
+  type AuthLockStatus,
+} from '../utils/loginSecurity';
 import { PENDING_TENANT_KEY } from './RegisterPage';
 
 interface LoginPageProps {
@@ -33,6 +39,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [supaReady, setSupaReady] = useState(() => isSupabaseConfigured());
@@ -40,6 +47,28 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
   const [supaUrl, setSupaUrl] = useState('');
   const [supaAnonKey, setSupaAnonKey] = useState('');
   const [supaConfigError, setSupaConfigError] = useState<string | null>(null);
+  const [lockStatus, setLockStatus] = useState<AuthLockStatus>(() => getAuthLockStatus('login', ''));
+
+  useEffect(() => {
+    const refresh = () => setLockStatus(getAuthLockStatus('login', email));
+    refresh();
+    const timer = window.setInterval(refresh, 1000);
+    return () => window.clearInterval(timer);
+  }, [email]);
+
+  useEffect(() => {
+    if (!email.trim()) return;
+    syncServerLoginGuard('check', email).then((srv) => {
+      if (srv?.locked && srv.remainingSeconds) {
+        setLockStatus((prev) => ({
+          ...prev,
+          locked: true,
+          remainingSeconds: Math.max(prev.remainingSeconds, srv.remainingSeconds || 0),
+          attemptsRemaining: 0,
+        }));
+      }
+    });
+  }, [email]);
 
   const finalizePendingTenantIfAny = async (fallbackOwnerId?: string) => {
     const raw = sessionStorage.getItem(PENDING_TENANT_KEY);
@@ -110,16 +139,32 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
           setError('Veuillez saisir votre mot de passe.');
           return;
         }
-        await signInWithSupabase(email, password);
-        await finalizePendingTenantIfAny();
-        navigateTo(resolvePostLoginRoute(email));
+        try {
+          await signInWithSupabase(email, password);
+          await finalizePendingTenantIfAny();
+          navigateTo(resolvePostLoginRoute(email));
+        } catch (supaErr) {
+          const supaMsg = supaErr instanceof Error ? supaErr.message : '';
+          const isNetworkIssue =
+            !navigator.onLine ||
+            /failed to fetch|network|fetch|timeout|econnrefused/i.test(supaMsg);
+          if (isNetworkIssue) {
+            await signInLocal(email, password);
+            await finalizePendingTenantIfAny();
+            navigateTo(resolvePostLoginRoute(email));
+            return;
+          }
+          throw supaErr;
+        }
       } else {
-        await signInLocal(email);
+        await signInLocal(email, password);
+        await finalizePendingTenantIfAny();
         navigateTo(resolvePostLoginRoute(email));
       }
     } catch (err) {
+      setLockStatus(getAuthLockStatus('login', email));
       const msg = err instanceof Error ? err.message : 'Échec de connexion';
-      if (!supaReady) {
+      if (!supaReady && !/tentative|bloqué|verrouillé/i.test(msg)) {
         setError(
           `${msg} Si votre compte est sur le Cloud Supabase, configurez la connexion Supabase sur cet appareil ci-dessous.`
         );
@@ -219,29 +264,69 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
-                type="password"
+                type={showPassword ? 'text' : 'password'}
                 required={supaReady}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                placeholder="Votre mot de passe"
+                className="w-full rounded-xl border border-slate-300 pl-9 pr-10 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
               />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                title={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+              >
+                {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+              </button>
             </div>
           </div>
 
-          {error && (
-            <p className="text-xs font-semibold text-[#EF4444] bg-red-50 border border-red-200 rounded-xl px-3 py-2">
-              {error}
-            </p>
+          {lockStatus.locked ? (
+            <div className="flex items-start gap-2.5 rounded-xl bg-red-50 border border-red-200 px-3.5 py-3 text-xs font-semibold text-[#EF4444]">
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p>Sécurité : trop de tentatives de connexion échouées.</p>
+                <p className="text-[11px] font-bold">
+                  Nouvelle tentative autorisée dans{' '}
+                  <span className="tabular-nums underline">
+                    {formatLockCountdown(lockStatus.remainingSeconds)}
+                  </span>
+                  .
+                </p>
+              </div>
+            </div>
+          ) : (
+            <>
+              {lockStatus.failedAttempts > 0 && lockStatus.attemptsRemaining <= 3 && (
+                <div className="flex items-center gap-2 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-semibold text-amber-800">
+                  <ShieldAlert className="w-3.5 h-3.5 text-[#F59E0B] shrink-0" />
+                  <span>
+                    Protection active : {lockStatus.attemptsRemaining} tentative(s) restante(s) avant verrouillage temporaire.
+                  </span>
+                </div>
+              )}
+              {error && (
+                <p className="text-xs font-semibold text-[#EF4444] bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                  {error}
+                </p>
+              )}
+            </>
           )}
 
           <button
             type="submit"
-            disabled={isLoading || googleLoading}
+            disabled={isLoading || googleLoading || lockStatus.locked}
             title="Ouvrir votre session et accéder à votre espace de gestion"
             className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#0866E9] hover:bg-[#0754C4] disabled:opacity-60 text-white py-3 text-sm font-bold transition-colors"
           >
-            <span>{isLoading && !googleLoading ? 'Connexion...' : 'Se connecter à mon espace'}</span>
+            <span>
+              {lockStatus.locked
+                ? `Bloqué (${formatLockCountdown(lockStatus.remainingSeconds)})`
+                : isLoading && !googleLoading
+                  ? 'Connexion...'
+                  : 'Se connecter à mon espace'}
+            </span>
             <ArrowRight className="w-4 h-4" />
           </button>
         </form>

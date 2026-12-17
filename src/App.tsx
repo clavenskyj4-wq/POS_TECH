@@ -26,6 +26,7 @@ import { PurchasesPage } from './pages/PurchasesPage';
 import { TreasuryPage } from './pages/TreasuryPage';
 import { MobileMoneyPage } from './pages/MobileMoneyPage';
 import { ReportsPage } from './pages/ReportsPage';
+import { HRPage } from './pages/HRPage';
 import { UsersPage } from './pages/UsersPage';
 import { AuditLogPage } from './pages/AuditLogPage';
 import { SettingsPage, type SettingsTab } from './pages/SettingsPage';
@@ -37,13 +38,57 @@ import type { AppModuleId } from './types/database';
 
 const AppContent: React.FC = () => {
   const { path } = useAppRoute();
-  const { isAuthenticated, isPlatformOwner, user, activeRole, welcomeVisible, dismissWelcome, signOut } = useAuth();
+  const { isAuthenticated, isPlatformOwner, user, activeRole, hasPermission, welcomeVisible, dismissWelcome, signOut } = useAuth();
   const { activeTenant, settings, trialStatus, isTenantLoading } = useTenant();
   const { activeSaleReceipt, setReceiptMinimized, closeSaleReceipt } = useDrafts();
 
   const [activeModule, setActiveModule] = useState<AppModuleId>('dashboard');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('company');
   const [preselectedReturnTicket, setPreselectedReturnTicket] = useState<string | undefined>(undefined);
+
+  const canAccessModule = (mod: AppModuleId): boolean => {
+    switch (mod) {
+      case 'dashboard':
+        return true;
+      case 'pos':
+        return hasPermission('pos.sell');
+      case 'sales':
+        return hasPermission('sales.view');
+      case 'returns':
+        return hasPermission('sales.refund');
+      case 'products':
+      case 'categories':
+      case 'stock':
+        return hasPermission('products.view');
+      case 'promotions':
+        return hasPermission('promotions.manage');
+      case 'customers':
+        return hasPermission('customers.write');
+      case 'suppliers':
+        return hasPermission('suppliers.write');
+      case 'purchases':
+        return hasPermission('purchases.write');
+      case 'treasury':
+      case 'mobile_money':
+        return hasPermission('treasury.write') || hasPermission('pos.sell');
+      case 'reports':
+        return hasPermission('reports.export');
+      case 'hr':
+        return hasPermission('hr.manage');
+      case 'users':
+        return hasPermission('users.manage');
+      case 'audit':
+        return hasPermission('audit.view');
+      case 'settings':
+        return hasPermission('settings.manage');
+    }
+  };
+
+  useEffect(() => {
+    if (isAuthenticated && activeModule !== 'dashboard' && !canAccessModule(activeModule)) {
+      setActiveModule('dashboard');
+    }
+  }, [isAuthenticated, activeModule, activeRole?.id, isPlatformOwner]);
 
   // QR Verification modal from ?verify=... URL query param
   const verifyParam = getQueryParam('verify');
@@ -217,6 +262,8 @@ const AppContent: React.FC = () => {
           );
         case 'reports':
           return <ReportsPage />;
+        case 'hr':
+          return <HRPage />;
         case 'users':
           return <UsersPage />;
         case 'audit':

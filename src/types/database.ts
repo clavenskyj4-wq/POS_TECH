@@ -50,6 +50,7 @@ export type PermissionCode =
   | 'settings.manage'
   | 'audit.view'
   | 'promotions.manage'
+  | 'hr.manage'
   | 'saas.admin';
 
 export type PaymentMethod = 'cash' | 'card' | 'mobile_money' | 'credit' | 'store_credit' | 'mixed';
@@ -78,7 +79,9 @@ export interface Tenant {
   address: string;
   city: string;
   country: string;
+  website?: string;
   logo_url?: string;
+  signature_url?: string;
   status: TenantStatus;
   license_key: string;
   owner_user_id?: string;
@@ -179,6 +182,7 @@ export interface Profile {
   email: string;
   phone?: string;
   avatar_url?: string;
+  local_password_hash?: string;
   is_platform_super_admin: boolean;
   is_suspended?: boolean;
   suspended_at?: string;
@@ -481,6 +485,9 @@ export interface NotificationItem {
   title: string;
   message: string;
   severity: 'info' | 'warning' | 'critical' | 'success';
+  category?: 'general' | 'approval_request' | 'approval_active';
+  target_tenant_id?: string;
+  metadata?: Record<string, unknown>;
   is_read: boolean;
   created_at: string;
 }
@@ -525,6 +532,11 @@ export type AuditOperationType =
   | 'backup_export'
   | 'saas_invoice'
   | 'sale_balance_payment'
+  | 'employee_create'
+  | 'employee_update'
+  | 'hr_attendance'
+  | 'hr_leave'
+  | 'hr_payroll'
   | 'system_event';
 
 export interface AuditLog {
@@ -910,6 +922,117 @@ export interface SaasInvoice {
   updated_at: string;
 }
 
+export type ApprovalEmailType = 'approval_request' | 'approval_active';
+export type EmailDispatchStatus = 'sent' | 'queued' | 'failed';
+
+export interface EmailNotification {
+  id: string;
+  tenant_id: string;
+  notification_type: ApprovalEmailType;
+  recipient_email: string;
+  subject: string;
+  html_body: string;
+  text_body: string;
+  status: EmailDispatchStatus;
+  provider?: string;
+  error_message?: string;
+  metadata?: Record<string, unknown>;
+  sent_at?: string;
+  created_at: string;
+}
+
+export type EmployeeContractType = 'cdi' | 'cdd' | 'part_time' | 'daily' | 'intern';
+export type EmployeePayFrequency = 'monthly' | 'biweekly' | 'weekly' | 'daily';
+export type EmployeeStatus = 'active' | 'on_leave' | 'suspended' | 'terminated';
+
+export interface Employee {
+  id: string;
+  tenant_id: string;
+  employee_code: string;
+  full_name: string;
+  email?: string;
+  phone?: string;
+  avatar_url?: string;
+  job_title: string;
+  department: string;
+  contract_type: EmployeeContractType;
+  hire_date: string;
+  base_salary: number;
+  pay_frequency: EmployeePayFrequency;
+  status: EmployeeStatus;
+  store_id?: string;
+  store_name?: string;
+  linked_user_id?: string;
+  emergency_contact_name?: string;
+  emergency_contact_phone?: string;
+  notes?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type AttendanceStatus = 'present' | 'late' | 'absent' | 'leave';
+
+export interface EmployeeAttendance {
+  id: string;
+  tenant_id: string;
+  employee_id: string;
+  employee_name: string;
+  attendance_date: string;
+  status: AttendanceStatus;
+  check_in?: string;
+  check_out?: string;
+  hours_worked?: number;
+  notes?: string;
+  recorded_by?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type LeaveType = 'annual' | 'sick' | 'personal' | 'maternity' | 'unpaid';
+export type LeaveStatus = 'pending' | 'approved' | 'rejected';
+
+export interface EmployeeLeave {
+  id: string;
+  tenant_id: string;
+  employee_id: string;
+  employee_name: string;
+  leave_type: LeaveType;
+  start_date: string;
+  end_date: string;
+  days_count: number;
+  status: LeaveStatus;
+  reason?: string;
+  approved_by?: string;
+  approved_at?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export type PayrollStatus = 'draft' | 'paid';
+export type PayrollPaymentMethod = 'cash' | 'card' | 'mobile_money' | 'bank_transfer';
+
+export interface EmployeePayroll {
+  id: string;
+  tenant_id: string;
+  payroll_number: string;
+  employee_id: string;
+  employee_name: string;
+  job_title?: string;
+  period_month: string;
+  base_salary: number;
+  bonuses: number;
+  deductions: number;
+  net_salary: number;
+  payment_method: PayrollPaymentMethod;
+  status: PayrollStatus;
+  paid_at?: string;
+  expense_id?: string;
+  notes?: string;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export type AppModuleId =
   | 'dashboard'
   | 'pos'
@@ -925,6 +1048,7 @@ export type AppModuleId =
   | 'treasury'
   | 'mobile_money'
   | 'reports'
+  | 'hr'
   | 'users'
   | 'audit'
   | 'settings';

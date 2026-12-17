@@ -1,5 +1,23 @@
 import { z } from 'zod';
 
+export function isValidPhoneNumber(value?: string | null): boolean {
+  const trimmed = (value || '').trim();
+  if (!trimmed) return true;
+  if (/[a-zA-ZÀ-ÿ]/.test(trimmed)) return false;
+  const digits = trimmed.replace(/\D/g, '');
+  return digits.length >= 7 && digits.length <= 15;
+}
+
+const optionalPhoneSchema = z
+  .string()
+  .trim()
+  .refine(
+    (val) => !val || isValidPhoneNumber(val),
+    'Numéro de téléphone invalide (7 à 15 chiffres, aucun texte autorisé)'
+  )
+  .optional()
+  .or(z.literal(''));
+
 export const productSchema = z.object({
   name: z.string().trim().min(2, 'Le nom du produit doit contenir au moins 2 caractères'),
   sku: z.string().trim().min(2, 'La référence SKU est requise'),
@@ -31,7 +49,7 @@ export const categorySchema = z.object({
 
 export const customerSchema = z.object({
   full_name: z.string().trim().min(2, 'Le nom complet est requis'),
-  phone: z.string().trim().optional(),
+  phone: optionalPhoneSchema,
   email: z.string().trim().email('Adresse e-mail invalide').optional().or(z.literal('')),
   address: z.string().trim().optional(),
   notes: z.string().trim().optional(),
@@ -41,7 +59,7 @@ export const customerSchema = z.object({
 export const supplierSchema = z.object({
   name: z.string().trim().min(2, 'La raison sociale est requise'),
   contact_name: z.string().trim().optional(),
-  phone: z.string().trim().optional(),
+  phone: optionalPhoneSchema,
   email: z.string().trim().email('Adresse e-mail invalide').optional().or(z.literal('')),
   address: z.string().trim().optional(),
   notes: z.string().trim().optional(),
@@ -59,7 +77,13 @@ export const tenantCreateSchema = z.object({
   name: z.string().trim().min(2, "Le nom de l'entreprise est requis"),
   business_type: z.string().trim().min(2, "Le secteur d'activité est requis"),
   email: z.string().trim().email('Adresse e-mail invalide'),
-  phone: z.string().trim().min(6, 'Téléphone requis'),
+  phone: z
+    .string()
+    .trim()
+    .refine(
+      (val) => val.replace(/\D/g, '').length >= 7 && !/[a-zA-ZÀ-ÿ]/.test(val),
+      'Téléphone requis (7 à 15 chiffres, aucun texte autorisé)'
+    ),
   city: z.string().trim().min(2, 'Ville requise'),
   currency: z.string().min(3),
   tax_rate: z.coerce.number().min(0).max(50),
@@ -70,4 +94,3 @@ export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export function isValidEmail(value?: string | null): boolean {
   return Boolean(value && EMAIL_REGEX.test(value.trim()));
 }
-
