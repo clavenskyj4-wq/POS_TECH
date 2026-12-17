@@ -249,6 +249,31 @@ export class PosTechDatabase extends Dexie {
       employeeLeaves: 'id, tenant_id, employee_id, status, start_date, [tenant_id+status]',
       employeePayrolls: 'id, tenant_id, employee_id, period_month, status, [tenant_id+period_month]',
     });
+    this.version(11).stores({
+      ...v1Stores,
+      profiles: 'id, email, username',
+      mobileMoneyTransactions: 'id, tenant_id, provider, tx_type, created_at, [tenant_id+created_at]',
+      saasPlans: 'id, code, sort_order, is_active',
+      saasInvoices: 'id, invoice_number, tenant_id, status, created_at',
+      emailNotifications: 'id, tenant_id, notification_type, status, created_at',
+      cashSessions: 'id, tenant_id, register_id, session_number, status, opened_at, [tenant_id+opened_at]',
+      saleReturns: 'id, tenant_id, return_number, sale_id, customer_id, created_at, [tenant_id+created_at]',
+      promotions: 'id, tenant_id, promo_type, is_active, start_at, [tenant_id+is_active]',
+      stockBatches: 'id, tenant_id, product_id, batch_number, expiration_date, [tenant_id+product_id]',
+      inventoryCounts: 'id, tenant_id, count_number, status, created_at, [tenant_id+created_at]',
+      inventoryCountLines: 'id, tenant_id, count_id, product_id',
+      supplierPayments: 'id, tenant_id, payment_number, supplier_id, purchase_id, created_at, [tenant_id+supplier_id]',
+      loyaltyTransactions: 'id, tenant_id, customer_id, tx_type, created_at, [tenant_id+customer_id]',
+      stores: 'id, tenant_id, code, is_default, is_active, [tenant_id+is_active]',
+      storeStocks: 'id, tenant_id, store_id, product_id, [tenant_id+store_id], [store_id+product_id]',
+      stockTransfers: 'id, tenant_id, transfer_number, from_store_id, to_store_id, status, created_at, [tenant_id+created_at]',
+      stockTransferItems: 'id, tenant_id, transfer_id, product_id',
+      quotes: 'id, tenant_id, quote_number, customer_id, status, valid_until, created_at, [tenant_id+created_at]',
+      employees: 'id, tenant_id, employee_code, status, department, store_id, [tenant_id+status]',
+      employeeAttendances: 'id, tenant_id, employee_id, attendance_date, status, [tenant_id+attendance_date], [employee_id+attendance_date]',
+      employeeLeaves: 'id, tenant_id, employee_id, status, start_date, [tenant_id+status]',
+      employeePayrolls: 'id, tenant_id, employee_id, period_month, status, [tenant_id+period_month]',
+    });
   }
 }
 

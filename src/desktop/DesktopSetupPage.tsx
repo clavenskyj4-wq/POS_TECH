@@ -44,6 +44,7 @@ export const DesktopSetupPage: React.FC<DesktopSetupPageProps> = ({ onSetupCompl
 
   const [companyName, setCompanyName] = useState('Mon Commerce');
   const [adminName, setAdminName] = useState('Administrateur');
+  const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -69,12 +70,19 @@ export const DesktopSetupPage: React.FC<DesktopSetupPageProps> = ({ onSetupCompl
     }
 
     const cleanCompany = companyName.trim();
+    const cleanUsername = username.trim();
     const cleanEmail = email.trim().toLowerCase();
     const cleanPassword = password.trim();
 
     if (cleanCompany.length < 2) {
       setError("Le nom de l'entreprise doit contenir au moins 2 caractères.");
       return;
+    }
+    if (cleanUsername) {
+      if (cleanUsername.includes('@') || /\s/.test(cleanUsername) || cleanUsername.length < 3) {
+        setError("Le nom d'utilisateur doit contenir au moins 3 caractères, sans espace et sans @.");
+        return;
+      }
     }
     if (!isValidEmail(cleanEmail)) {
       setError('Veuillez saisir une adresse e-mail valide.');
@@ -158,6 +166,7 @@ export const DesktopSetupPage: React.FC<DesktopSetupPageProps> = ({ onSetupCompl
       const profile: Profile = {
         id: userId,
         full_name: resolvedAdminName,
+        username: cleanUsername || undefined,
         email: cleanEmail,
         local_password_hash: passwordHash,
         is_platform_super_admin: false,
@@ -342,20 +351,39 @@ export const DesktopSetupPage: React.FC<DesktopSetupPageProps> = ({ onSetupCompl
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Adresse e-mail administrateur <RequiredMark />
-            </label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@moncommerce.com"
-                className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0875F9]"
-              />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Nom d&apos;utilisateur (optionnel)
+              </label>
+              <div className="relative">
+                <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  autoComplete="username"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value.replace(/\s+/g, ''))}
+                  placeholder="Ex : admin"
+                  className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0875F9]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Adresse e-mail administrateur <RequiredMark />
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="admin@moncommerce.com"
+                  className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                />
+              </div>
             </div>
           </div>
 

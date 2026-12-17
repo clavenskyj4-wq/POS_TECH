@@ -48,7 +48,7 @@ interface AppContentProps {
 const AppContent: React.FC<AppContentProps> = ({ desktopSetupDone, onDesktopSetupComplete }) => {
   const desktopMode = isDesktopEdition();
   const { path } = useAppRoute();
-  const { isAuthenticated, isPlatformOwner, user, activeRole, hasPermission, welcomeVisible, dismissWelcome, signOut } = useAuth();
+  const { isAuthenticated, isPlatformOwner, user, activeRole, hasPermission, welcomeVisible, passwordRecoveryMode, dismissWelcome, signOut } = useAuth();
   const { activeTenant, settings, trialStatus, isTenantLoading } = useTenant();
   const { activeSaleReceipt, setReceiptMinimized, closeSaleReceipt } = useDrafts();
 
@@ -130,6 +130,13 @@ const AppContent: React.FC<AppContentProps> = ({ desktopSetupDone, onDesktopSetu
       return;
     }
 
+    if (passwordRecoveryMode) {
+      if (path !== '/connexion') {
+        navigateTo('/connexion', { replace: true });
+      }
+      return;
+    }
+
     if ((path === '/app' || path === '/super-admin') && !isAuthenticated) {
       navigateTo('/connexion', { replace: true });
     } else if (path === '/super-admin' && isAuthenticated && user && !isPlatformOwner) {
@@ -137,7 +144,7 @@ const AppContent: React.FC<AppContentProps> = ({ desktopSetupDone, onDesktopSetu
     } else if (path === '/connexion' && isAuthenticated) {
       navigateTo('/app', { replace: true });
     }
-  }, [desktopMode, desktopSetupDone, path, isAuthenticated, user, isPlatformOwner]);
+  }, [desktopMode, desktopSetupDone, path, isAuthenticated, user, isPlatformOwner, passwordRecoveryMode]);
 
   const handleCloseVerifyModal = () => {
     setVerifyModalToken(null);
@@ -177,7 +184,7 @@ const AppContent: React.FC<AppContentProps> = ({ desktopSetupDone, onDesktopSetu
         return <RegisterPage />;
       }
 
-      if (path === '/connexion' || !isAuthenticated) {
+      if (path === '/connexion' || !isAuthenticated || passwordRecoveryMode) {
         return <LoginPage redirectTo={path === '/super-admin' ? '/super-admin' : '/app'} />;
       }
     }

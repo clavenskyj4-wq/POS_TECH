@@ -221,6 +221,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   const [myProfileMode, setMyProfileMode] = useState<'file' | 'url'>('file');
   const [myProfileForm, setMyProfileForm] = useState({
     full_name: '',
+    username: '',
     phone: '',
     avatar_url: '',
   });
@@ -346,35 +347,75 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
       return;
     }
     if (!user) return;
+    const cleanUsername = myProfileForm.username.trim();
+    if (cleanUsername) {
+      if (cleanUsername.includes('@') || /\s/.test(cleanUsername) || cleanUsername.length < 3) {
+        setMyProfileError("Le nom d'utilisateur doit contenir au moins 3 caractères, sans espace et sans @.");
+        return;
+      }
+      const allProfiles = await db.profiles.toArray();
+      const duplicate = allProfiles.find(
+        (p) =>
+          p.id !== user.id &&
+          p.username &&
+          p.username.trim().toLowerCase() === cleanUsername.toLowerCase()
+      );
+      if (duplicate) {
+        setMyProfileError("Ce nom d'utilisateur est déjà utilisé par un autre compte.");
+        return;
+      }
+    }
+
     const now = new Date().toISOString();
     const updated = {
       ...user,
       full_name: myProfileForm.full_name.trim(),
+      username: cleanUsername || undefined,
       phone: sanitizePhoneForStorage(myProfileForm.phone),
       avatar_url: myProfileForm.avatar_url.trim() || undefined,
       updated_at: now,
     };
-    await db.profiles.put(updated);
+
     const supabase = getSupabaseClient();
     if (supabase && isOnline) {
       const { data: sess } = await supabase.auth.getSession();
       if (sess.session?.user?.id === user.id) {
-        await supabase
+        const { error: upErr } = await supabase
           .from('profiles')
           .update({
             full_name: updated.full_name,
+            username: cleanUsername || null,
             phone: updated.phone || null,
             avatar_url: updated.avatar_url || null,
             updated_at: now,
           })
           .eq('id', user.id);
+
+        if (upErr) {
+          if (upErr.message?.includes('username') && upErr.message?.includes('column')) {
+            await supabase
+              .from('profiles')
+              .update({
+                full_name: updated.full_name,
+                phone: updated.phone || null,
+                avatar_url: updated.avatar_url || null,
+                updated_at: now,
+              })
+              .eq('id', user.id);
+          } else if (upErr.code === '23505') {
+            setMyProfileError("Ce nom d'utilisateur est déjà utilisé par un autre compte.");
+            return;
+          }
+        }
       }
     }
+
+    await db.profiles.put(updated);
     setEditMyProfileOpen(false);
-    showToast('Profil mis à jour', 'Votre nom et votre photo de profil ont été enregistrés.', 'success');
+    showToast('Profil mis à jour', 'Votre profil et vos identifiants ont été enregistrés.', 'success');
   };
 
-  const SidebarContent = ({ isMobile = false }: { isMobile?: boolean }) => {
+  const renderSidebarContent = (isMobile = false) => {
     const collapsed = !isMobile && sidebarCollapsed;
     const rawPlanCode = subscription?.plan || 'starter';
     const planMeta = trialStatus.isTrial
@@ -408,7 +449,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
     return (
       <div
-        className={`flex flex-col h-full text-[#071F49] dark:text-slate-100 select-none ${
+        className={`flex flex-col flex-1 h-full min-h-0 text-[#071F49] dark:text-slate-100 select-none ${
           isMobile
             ? 'bg-white/95 dark:bg-[#111B2E]/95 backdrop-blur-xl border-r border-slate-200/80 dark:border-slate-800 shadow-2xl'
             : 'bg-transparent border-r border-slate-200/80 dark:border-slate-800/90'
@@ -467,7 +508,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
         </div>
 
         {/* Navigation with subtle scrollbar on transparent background */}
-        <nav className="sidebar-scrollbar flex-1 min-h-0 px-2.5 py-2.5 space-y-1 overflow-y-auto">
+        <nav className="sidebar-scrollbar flex-1 min-h-0 px-2.5 pt-2.5 pb-6 space-y-1 overflow-y-auto overscroll-contain">
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeModule === item.id;
@@ -570,18 +611,18 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     <div className="app-theme-scope min-h-screen flex bg-[#F3F6FB] dark:bg-[#0B1220] text-[#071F49] dark:text-slate-100 overflow-x-clip transition-colors duration-200">
       {/* Desktop Transparent Sidebar */}
       <aside
-        className={`hidden lg:block shrink-0 sticky top-0 h-screen z-30 bg-transparent transition-all duration-200 ${
-          sidebarCollapsed ? 'w-[76px]' : 'w-[240px]'
+        className={`hidden lg:flex lg:flex-col shrink-0 sticky top-0 h-dvh max-h-screen z-30 bg-transparent overflow-hidden transition-all duration-200 ${
+          sidebarCollapsed ? 'w-[76px]' : 'w-[252px]'
         }`}
       >
-        <SidebarContent />
+        {renderSidebarContent(false)}
       </aside>
 
       {/* Mobile Drawer */}
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div className="fixed inset-0 bg-black/40 backdrop-blur-[1px]" onClick={() => setMobileMenuOpen(false)} />
-          <div className="relative w-72 max-w-[82vw] h-full z-10">
+          <div className="relative w-72 max-w-[82vw] h-dvh max-h-full z-10 flex flex-col overflow-hidden">
             <button
               onClick={() => setMobileMenuOpen(false)}
               title="Fermer le menu de navigation"
@@ -590,7 +631,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
             >
               <X className="w-5 h-5" />
             </button>
-            <SidebarContent isMobile />
+            {renderSidebarContent(true)}
           </div>
         </div>
       )}
@@ -995,6 +1036,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                         );
                         setMyProfileForm({
                           full_name: user?.full_name || '',
+                          username: user?.username || '',
                           phone: user?.phone || '',
                           avatar_url: user?.avatar_url || '',
                         });
@@ -1460,6 +1502,24 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
               onChange={(e) => setMyProfileForm((prev) => ({ ...prev, full_name: e.target.value }))}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
             />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Nom d&apos;utilisateur (connexion)
+            </label>
+            <input
+              type="text"
+              autoComplete="username"
+              placeholder="Ex : admin.commerce (optionnel)"
+              value={myProfileForm.username}
+              onChange={(e) =>
+                setMyProfileForm((prev) => ({ ...prev, username: e.target.value.replace(/\s+/g, '') }))
+              }
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+            <p className="text-[11px] text-slate-400 mt-1">
+              Optionnel · Permet de vous connecter sans saisir votre e-mail.
+            </p>
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">Téléphone</label>

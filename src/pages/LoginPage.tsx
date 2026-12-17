@@ -1,5 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { Lock, Mail, ArrowRight, ArrowLeft, Clock, Database, Eye, EyeOff, ShieldAlert } from 'lucide-react';
+import {
+  Lock,
+  Mail,
+  User,
+  ArrowRight,
+  ArrowLeft,
+  Clock,
+  Database,
+  Eye,
+  EyeOff,
+  ShieldAlert,
+  KeyRound,
+  CheckCircle2,
+  ShieldCheck,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTenant } from '../contexts/TenantContext';
 import {
@@ -11,6 +25,7 @@ import { navigateTo } from '../utils/router';
 import { RequiredMark, validateFormRequiredFields } from '../utils/formValidation';
 import { PWAInstallButton } from '../components/common/PWAInstallButton';
 import { GoogleSignInButton } from '../components/common/GoogleSignInButton';
+import { Modal } from '../components/common/Modal';
 import { isPlatformSuperAdminEmail } from '../utils/superAdminAuth';
 import {
   formatLockCountdown,
@@ -32,6 +47,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
     signInWithSupabase,
     signInWithGoogle,
     signInLocal,
+    requestAdminPasswordReset,
+    confirmLocalAdminPasswordReset,
+    completePasswordRecovery,
+    cancelPasswordRecovery,
+    passwordRecoveryMode,
     isLoading,
     inactivityLoggedOut,
     clearInactivityNotice,
@@ -39,7 +59,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
   const { createTenant } = useTenant();
 
   const desktopMode = isDesktopEdition();
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -51,16 +71,34 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
   const [supaConfigError, setSupaConfigError] = useState<string | null>(null);
   const [lockStatus, setLockStatus] = useState<AuthLockStatus>(() => getAuthLockStatus('login', ''));
 
+  // Forgot password modal state (Admin-only)
+  const [forgotOpen, setForgotOpen] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotError, setForgotError] = useState<string | null>(null);
+  const [forgotSuccess, setForgotSuccess] = useState<string | null>(null);
+  const [otpStepEmail, setOtpStepEmail] = useState<string | null>(null);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpNewPassword, setOtpNewPassword] = useState('');
+  const [otpConfirmPassword, setOtpConfirmPassword] = useState('');
+  const [showOtpPassword, setShowOtpPassword] = useState(false);
+
+  // Supabase recovery link completion state
+  const [recoveryPassword, setRecoveryPassword] = useState('');
+  const [recoveryConfirm, setRecoveryConfirm] = useState('');
+  const [showRecoveryPassword, setShowRecoveryPassword] = useState(false);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+
   useEffect(() => {
-    const refresh = () => setLockStatus(getAuthLockStatus('login', email));
+    const refresh = () => setLockStatus(getAuthLockStatus('login', identifier));
     refresh();
     const timer = window.setInterval(refresh, 1000);
     return () => window.clearInterval(timer);
-  }, [email]);
+  }, [identifier]);
 
   useEffect(() => {
-    if (desktopMode || !email.trim()) return;
-    syncServerLoginGuard('check', email).then((srv) => {
+    if (desktopMode || !identifier.trim()) return;
+    syncServerLoginGuard('check', identifier).then((srv) => {
       if (srv?.locked && srv.remainingSeconds) {
         setLockStatus((prev) => ({
           ...prev,
@@ -70,7 +108,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
         }));
       }
     });
-  }, [desktopMode, email]);
+  }, [desktopMode, identifier]);
 
   const finalizePendingTenantIfAny = async (fallbackOwnerId?: string) => {
     const raw = sessionStorage.getItem(PENDING_TENANT_KEY);
@@ -142,29 +180,29 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
           return;
         }
         try {
-          await signInWithSupabase(email, password);
+          const { email: signedEmail } = await signInWithSupabase(identifier, password);
           await finalizePendingTenantIfAny();
-          navigateTo(resolvePostLoginRoute(email));
+          navigateTo(resolvePostLoginRoute(signedEmail));
         } catch (supaErr) {
           const supaMsg = supaErr instanceof Error ? supaErr.message : '';
           const isNetworkIssue =
             !navigator.onLine ||
             /failed to fetch|network|fetch|timeout|econnrefused/i.test(supaMsg);
           if (isNetworkIssue) {
-            await signInLocal(email, password);
+            const { email: localEmail } = await signInLocal(identifier, password);
             await finalizePendingTenantIfAny();
-            navigateTo(resolvePostLoginRoute(email));
+            navigateTo(resolvePostLoginRoute(localEmail));
             return;
           }
           throw supaErr;
         }
       } else {
-        await signInLocal(email, password);
+        const { email: localEmail } = await signInLocal(identifier, password);
         await finalizePendingTenantIfAny();
-        navigateTo(resolvePostLoginRoute(email));
+        navigateTo(resolvePostLoginRoute(localEmail));
       }
     } catch (err) {
-      setLockStatus(getAuthLockStatus('login', email));
+      setLockStatus(getAuthLockStatus('login', identifier));
       const msg = err instanceof Error ? err.message : 'Échec de connexion';
       if (!desktopMode && !supaReady && !/tentative|bloqué|verrouillé/i.test(msg)) {
         setError(
@@ -174,8 +212,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
       } else {
         setError(msg);
       }
-    } finally {
-      // handled in state
     }
   };
 
@@ -194,6 +230,200 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
       setGoogleLoading(false);
     }
   };
+
+  const openForgotModal = () => {
+    setForgotError(null);
+    setForgotSuccess(null);
+    setOtpStepEmail(null);
+    setOtpCode('');
+    setOtpNewPassword('');
+    setOtpConfirmPassword('');
+    setShowOtpPassword(false);
+    setForgotEmail(identifier.includes('@') ? identifier.trim() : '');
+    setForgotOpen(true);
+  };
+
+  const handleRequestReset = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setForgotError(null);
+    setForgotSuccess(null);
+    const missingErr = validateFormRequiredFields(e.currentTarget);
+    if (missingErr) {
+      setForgotError(missingErr);
+      return;
+    }
+
+    setForgotBusy(true);
+    try {
+      const res = await requestAdminPasswordReset(forgotEmail);
+      if (res.mode === 'server_otp') {
+        setOtpStepEmail(res.email);
+        setForgotSuccess(res.message);
+      } else {
+        setForgotSuccess(res.message);
+      }
+    } catch (err) {
+      setForgotError(
+        err instanceof Error
+          ? err.message
+          : "Impossible d'envoyer l'e-mail de récupération."
+      );
+    } finally {
+      setForgotBusy(false);
+    }
+  };
+
+  const handleConfirmServerOtp = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!otpStepEmail) return;
+    setForgotError(null);
+    const missingErr = validateFormRequiredFields(e.currentTarget);
+    if (missingErr) {
+      setForgotError(missingErr);
+      return;
+    }
+    if (otpNewPassword.trim().length < 6) {
+      setForgotError('Le nouveau mot de passe doit contenir au moins 6 caractères.');
+      return;
+    }
+    if (otpNewPassword.trim() !== otpConfirmPassword.trim()) {
+      setForgotError('La confirmation du mot de passe ne correspond pas.');
+      return;
+    }
+    setForgotBusy(true);
+    try {
+      await confirmLocalAdminPasswordReset(otpStepEmail, otpCode, otpNewPassword);
+      setOtpStepEmail(null);
+      setForgotSuccess(
+        'Mot de passe administrateur mis à jour avec succès. Vous pouvez maintenant vous connecter.'
+      );
+      setIdentifier(otpStepEmail);
+      setPassword('');
+    } catch (err) {
+      setForgotError(
+        err instanceof Error ? err.message : 'Code invalide ou expiré.'
+      );
+    } finally {
+      setForgotBusy(false);
+    }
+  };
+
+  const handleCompleteRecovery = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setRecoveryError(null);
+    const missingErr = validateFormRequiredFields(e.currentTarget);
+    if (missingErr) {
+      setRecoveryError(missingErr);
+      return;
+    }
+    if (recoveryPassword.trim().length < 6) {
+      setRecoveryError('Le mot de passe doit contenir au moins 6 caractères.');
+      return;
+    }
+    if (recoveryPassword.trim() !== recoveryConfirm.trim()) {
+      setRecoveryError('Les deux mots de passe ne correspondent pas.');
+      return;
+    }
+    try {
+      await completePasswordRecovery(recoveryPassword);
+      navigateTo('/app', { replace: true });
+    } catch (err) {
+      setRecoveryError(
+        err instanceof Error ? err.message : 'Impossible de mettre à jour le mot de passe.'
+      );
+    }
+  };
+
+  if (passwordRecoveryMode) {
+    return (
+      <div className="min-h-screen bg-[#071B3B] flex flex-col items-center justify-center p-4">
+        <div className="w-full max-w-md bg-white rounded-3xl shadow-2xl p-6 sm:p-8 space-y-6">
+          <div className="space-y-2">
+            <img
+              src={resolvePublicAsset(POS_TECH_LOGO_SRC)}
+              alt="POS_TECH"
+              className="h-12 w-auto object-contain"
+            />
+            <h1 className="text-xl font-extrabold text-[#071F49]">
+              Nouveau mot de passe Administrateur
+            </h1>
+            <p className="text-xs text-slate-500">
+              Votre identité administrateur a été vérifiée par e-mail. Définissez votre nouveau mot de passe de connexion.
+            </p>
+          </div>
+
+          <form onSubmit={handleCompleteRecovery} noValidate className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Nouveau mot de passe (min. 6 caractères) <RequiredMark />
+              </label>
+              <div className="relative">
+                <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type={showRecoveryPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={recoveryPassword}
+                  onChange={(e) => setRecoveryPassword(e.target.value)}
+                  placeholder="Minimum 6 caractères"
+                  className="w-full rounded-xl border border-slate-300 pl-9 pr-10 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowRecoveryPassword((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                >
+                  {showRecoveryPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Confirmer le nouveau mot de passe <RequiredMark />
+              </label>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type={showRecoveryPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={recoveryConfirm}
+                  onChange={(e) => setRecoveryConfirm(e.target.value)}
+                  placeholder="Répéter le mot de passe"
+                  className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                />
+              </div>
+            </div>
+
+            {recoveryError && (
+              <p className="text-xs font-semibold text-[#EF4444] bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                {recoveryError}
+              </p>
+            )}
+
+            <div className="flex flex-col gap-2">
+              <button
+                type="submit"
+                disabled={isLoading}
+                className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#0866E9] hover:bg-[#0754C4] disabled:opacity-60 text-white py-3 text-sm font-bold transition-colors"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                <span>{isLoading ? 'Enregistrement...' : 'Enregistrer le nouveau mot de passe'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={cancelPasswordRecovery}
+                className="w-full py-2.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                Annuler et revenir à la connexion
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#071B3B] flex flex-col items-center justify-center p-4">
@@ -248,30 +478,46 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
           </p>
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Adresse e-mail <RequiredMark />
+              E-mail ou nom d&apos;utilisateur <RequiredMark />
             </label>
             <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              {identifier.includes('@') || !identifier ? (
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              ) : (
+                <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              )}
               <input
-                type="email"
+                type="text"
                 required
-                placeholder="nom@monentreprise.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                autoComplete="username"
+                placeholder="nom@monentreprise.com ou nom_utilisateur"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
                 className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
               />
             </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-600 mb-1">
-              Mot de passe {(supaReady || desktopMode) && <RequiredMark />}
-            </label>
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <label className="block text-xs font-semibold text-slate-600">
+                Mot de passe {(supaReady || desktopMode) && <RequiredMark />}
+              </label>
+              <button
+                type="button"
+                onClick={openForgotModal}
+                title="Récupération du mot de passe (réservée uniquement à l'administrateur)"
+                className="text-xs font-bold text-[#0866E9] hover:underline"
+              >
+                Mot de passe oublié ?
+              </button>
+            </div>
             <div className="relative">
               <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type={showPassword ? 'text' : 'password'}
                 required={supaReady}
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Votre mot de passe"
@@ -436,6 +682,168 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
           </div>
         )}
       </div>
+
+      {/* Modal Mot de passe oublié — strictement réservé à l'Administrateur */}
+      <Modal
+        isOpen={forgotOpen}
+        onClose={() => setForgotOpen(false)}
+        title="Mot de passe oublié (Administrateur)"
+        subtitle="Réinitialisation par e-mail réservée uniquement aux comptes administrateurs."
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl bg-blue-50 border border-blue-200 p-3.5 text-xs text-[#071F49] space-y-1.5">
+            <p className="font-bold flex items-center gap-1.5 text-[#0866E9]">
+              <ShieldCheck className="w-4 h-4 shrink-0" />
+              Accès réservé à l&apos;Administrateur
+            </p>
+            <p className="leading-relaxed text-slate-700">
+              Seul l&apos;<strong>administrateur</strong> peut récupérer son mot de passe par e-mail.
+              Si vous êtes caissier, gestionnaire, magasinier ou comptable, veuillez{' '}
+              <strong>contacter l&apos;administrateur de votre entreprise</strong> afin qu&apos;il réinitialise votre mot de passe depuis le module <em>Utilisateurs</em>.
+            </p>
+          </div>
+
+          {!otpStepEmail ? (
+            <form onSubmit={handleRequestReset} noValidate className="space-y-3.5">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Adresse e-mail administrateur <RequiredMark />
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    required
+                    value={forgotEmail}
+                    onChange={(e) => setForgotEmail(e.target.value)}
+                    placeholder="admin@monentreprise.com"
+                    className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                  />
+                </div>
+              </div>
+
+              {forgotError && (
+                <p className="text-xs font-semibold text-[#EF4444] bg-red-50 border border-red-200 rounded-xl px-3 py-2.5 leading-relaxed">
+                  {forgotError}
+                </p>
+              )}
+
+              {forgotSuccess && (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                  <span className="leading-relaxed">{forgotSuccess}</span>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setForgotOpen(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600"
+                >
+                  Fermer
+                </button>
+                <button
+                  type="submit"
+                  disabled={forgotBusy}
+                  className="px-4 py-2 rounded-xl bg-[#0866E9] hover:bg-[#0754C4] disabled:opacity-60 text-white text-xs font-bold"
+                >
+                  {forgotBusy ? 'Vérification...' : 'Envoyer le lien par e-mail'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleConfirmServerOtp} noValidate className="space-y-3.5">
+              {forgotSuccess && (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-semibold text-emerald-800 flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                  <span>{forgotSuccess}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Code de vérification (6 chiffres) <RequiredMark />
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  required
+                  maxLength={6}
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="123456"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono tracking-widest text-center focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Nouveau mot de passe <RequiredMark />
+                </label>
+                <div className="relative">
+                  <KeyRound className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type={showOtpPassword ? 'text' : 'password'}
+                    required
+                    minLength={6}
+                    value={otpNewPassword}
+                    onChange={(e) => setOtpNewPassword(e.target.value)}
+                    placeholder="Minimum 6 caractères"
+                    className="w-full rounded-xl border border-slate-300 pl-9 pr-10 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowOtpPassword((v) => !v)}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                  >
+                    {showOtpPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Confirmer le mot de passe <RequiredMark />
+                </label>
+                <input
+                  type={showOtpPassword ? 'text' : 'password'}
+                  required
+                  minLength={6}
+                  value={otpConfirmPassword}
+                  onChange={(e) => setOtpConfirmPassword(e.target.value)}
+                  placeholder="Répéter le mot de passe"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                />
+              </div>
+
+              {forgotError && (
+                <p className="text-xs font-semibold text-[#EF4444] bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                  {forgotError}
+                </p>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setOtpStepEmail(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600"
+                >
+                  Retour
+                </button>
+                <button
+                  type="submit"
+                  disabled={forgotBusy}
+                  className="px-4 py-2 rounded-xl bg-[#0866E9] hover:bg-[#0754C4] disabled:opacity-60 text-white text-xs font-bold"
+                >
+                  {forgotBusy ? 'Validation...' : 'Réinitialiser le mot de passe'}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 };

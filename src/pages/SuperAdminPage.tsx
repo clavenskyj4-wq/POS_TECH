@@ -896,8 +896,8 @@ export const SuperAdminPage: React.FC = () => {
   return (
     <div className="min-h-screen flex bg-[#F3F6FB] text-[#071F49]">
       {/* Standalone Super Admin Sidebar */}
-      <aside className="hidden lg:flex w-[255px] shrink-0 flex-col bg-[#071F49] text-white sticky top-0 h-screen">
-        <div className="h-16 px-4 flex items-center gap-2.5 border-b border-white/10">
+      <aside className="hidden lg:flex w-[255px] shrink-0 flex-col bg-[#071F49] text-white sticky top-0 h-dvh max-h-screen overflow-hidden">
+        <div className="h-16 px-4 flex items-center gap-2.5 border-b border-white/10 shrink-0">
           <img
             src={POS_TECH_LOGO_SRC}
             alt="POS_TECH"
@@ -911,7 +911,7 @@ export const SuperAdminPage: React.FC = () => {
           </div>
         </div>
 
-        <nav className="flex-1 p-3 space-y-1">
+        <nav className="sidebar-scrollbar flex-1 min-h-0 p-3 pb-6 space-y-1 overflow-y-auto overscroll-contain">
           {[
             { id: 'overview', label: 'Vue Plateforme', icon: Activity, title: 'Indicateurs SaaS globaux et essais récents' },
             { id: 'tenants', label: 'Entreprises & Licences', icon: Building2, title: 'Gérer toutes les entreprises inscrites, essais 7j et suspensions' },

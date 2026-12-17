@@ -179,6 +179,7 @@ export interface Subscription {
 export interface Profile {
   id: string;
   full_name: string;
+  username?: string;
   email: string;
   phone?: string;
   avatar_url?: string;

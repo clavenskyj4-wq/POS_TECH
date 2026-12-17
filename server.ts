@@ -66,6 +66,173 @@ const SERVER_LOCK_MS = 5 * 60 * 1000;
 const SERVER_EXTENDED_LOCK_MS = 15 * 60 * 1000;
 const loginGuardBuckets = new Map<string, LoginAttemptBucket>();
 
+const RESET_OTP_TTL_MS = 15 * 60 * 1000;
+const RESET_OTP_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const adminResetCodes = new Map<
+  string,
+  { codeHash: string; expiresAt: number; attempts: number }
+>();
+
+function hashResetOtp(email: string, code: string): string {
+  return crypto
+    .createHmac('sha256', RESET_OTP_SECRET)
+    .update(`${email.toLowerCase()}:${code}`)
+    .digest('hex');
+}
+
+async function sendServerEmail(payload: {
+  to: string;
+  subject: string;
+  html?: string;
+  text?: string;
+  replyTo?: string;
+}): Promise<{
+  ok: boolean;
+  delivered: boolean;
+  configured: boolean;
+  provider: 'resend' | 'smtp' | 'none';
+  messageId?: string | null;
+  error?: string;
+  reason?: string;
+}> {
+  const { to, subject, html = '', text = '', replyTo } = payload;
+  const cfg = getEmailProviderConfig();
+
+  if (cfg.provider === 'resend' && process.env.RESEND_API_KEY) {
+    try {
+      const fromAddress =
+        process.env.RESEND_FROM?.trim() || 'POS_TECH <onboarding@resend.dev>';
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${process.env.RESEND_API_KEY.trim()}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromAddress,
+          to: [to],
+          subject,
+          html: html || undefined,
+          text: text || undefined,
+          reply_to: replyTo && isSimpleValidEmail(replyTo) ? replyTo : undefined,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        id?: string;
+        message?: string;
+      };
+      if (!response.ok) {
+        return {
+          ok: false,
+          delivered: false,
+          configured: true,
+          provider: 'resend',
+          error: data.message || `Erreur Resend (${response.status})`,
+        };
+      }
+      return {
+        ok: true,
+        delivered: true,
+        configured: true,
+        provider: 'resend',
+        messageId: data.id || null,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        delivered: false,
+        configured: true,
+        provider: 'resend',
+        error: err instanceof Error ? err.message : 'Erreur réseau Resend.',
+      };
+    }
+  }
+
+  if (cfg.provider === 'smtp') {
+    try {
+      const port = Number(process.env.SMTP_PORT || 465);
+      const secure =
+        process.env.SMTP_SECURE !== undefined
+          ? process.env.SMTP_SECURE === 'true'
+          : port === 465;
+
+      const transporter = nodemailer.createTransport({
+        host: process.env.SMTP_HOST!.trim(),
+        port,
+        secure,
+        auth: {
+          user: process.env.SMTP_USER!.trim(),
+          pass: process.env.SMTP_PASS!.trim(),
+        },
+      });
+
+      const hasLocalLogo = fs.existsSync(LOGO_PUBLIC_PATH);
+      let finalHtml = html;
+      const attachments: Array<{
+        filename: string;
+        path: string;
+        cid: string;
+      }> = [];
+
+      if (hasLocalLogo && finalHtml) {
+        finalHtml = finalHtml.replace(
+          /https?:\/\/[^"'\s]+\/assets\/aistudio\/POS_TECH_logo_preview_173c7bb6\.png/g,
+          'cid:postech-logo@pos-tech'
+        );
+        finalHtml = finalHtml.replace(
+          /\/assets\/aistudio\/POS_TECH_logo_preview_173c7bb6\.png/g,
+          'cid:postech-logo@pos-tech'
+        );
+        if (finalHtml.includes('cid:postech-logo@pos-tech')) {
+          attachments.push({
+            filename: 'pos_tech_logo.png',
+            path: LOGO_PUBLIC_PATH,
+            cid: 'postech-logo@pos-tech',
+          });
+        }
+      }
+
+      const fromAddress =
+        process.env.SMTP_FROM?.trim() ||
+        `POS_TECH <${process.env.SMTP_USER!.trim()}>`;
+
+      const info = await transporter.sendMail({
+        from: fromAddress,
+        to,
+        subject,
+        text: text || undefined,
+        html: finalHtml || undefined,
+        replyTo: replyTo && isSimpleValidEmail(replyTo) ? replyTo : undefined,
+        attachments,
+      });
+
+      return {
+        ok: true,
+        delivered: true,
+        configured: true,
+        provider: 'smtp',
+        messageId: info.messageId,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        delivered: false,
+        configured: true,
+        provider: 'smtp',
+        error: err instanceof Error ? err.message : 'Échec d’envoi SMTP.',
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    delivered: false,
+    configured: false,
+    provider: 'none',
+    reason: 'not_configured',
+  };
+}
+
 function getClientIp(req: express.Request): string {
   const fwd = req.headers['x-forwarded-for'];
   if (typeof fwd === 'string' && fwd.trim()) {
@@ -167,148 +334,153 @@ async function startServer() {
       return;
     }
 
+    const result = await sendServerEmail({ to, subject, html, text, replyTo });
+    res.status(200).json(result);
+  });
+
+  app.post('/api/auth/admin-reset/request', async (req, res) => {
+    const rawEmail = sanitizeHeaderLine(String(req.body?.email || '')).toLowerCase();
+    if (!isSimpleValidEmail(rawEmail)) {
+      res.status(400).json({ ok: false, error: 'Adresse e-mail administrateur invalide.' });
+      return;
+    }
+
+    const clientIp = getClientIp(req);
+    const ipKey = `admin_reset:ip:${clientIp}`;
+    const emailKey = `admin_reset:email:${rawEmail}`;
+    const ipGuard = evaluateBucket(loginGuardBuckets.get(ipKey), SERVER_MAX_ATTEMPTS + 3);
+    const emailGuard = evaluateBucket(loginGuardBuckets.get(emailKey), 4);
+    if (!ipGuard.allowed || !emailGuard.allowed) {
+      const waitSec = Math.max(ipGuard.remainingSeconds, emailGuard.remainingSeconds, 60);
+      res.status(429).json({
+        ok: false,
+        error: `Trop de demandes de réinitialisation. Réessayez dans ${waitSec} seconde(s).`,
+      });
+      return;
+    }
+
     const cfg = getEmailProviderConfig();
-
-    // 1. Resend HTTP API
-    if (cfg.provider === 'resend' && process.env.RESEND_API_KEY) {
-      try {
-        const fromAddress =
-          process.env.RESEND_FROM?.trim() || 'POS_TECH <onboarding@resend.dev>';
-        const response = await fetch('https://api.resend.com/emails', {
-          method: 'POST',
-          headers: {
-            Authorization: `Bearer ${process.env.RESEND_API_KEY.trim()}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            from: fromAddress,
-            to: [to],
-            subject,
-            html: html || undefined,
-            text: text || undefined,
-            reply_to: replyTo && isSimpleValidEmail(replyTo) ? replyTo : undefined,
-          }),
-        });
-        const data = (await response.json().catch(() => ({}))) as {
-          id?: string;
-          message?: string;
-        };
-        if (!response.ok) {
-          res.status(200).json({
-            ok: false,
-            delivered: false,
-            configured: true,
-            provider: 'resend',
-            error: data.message || `Erreur Resend (${response.status})`,
-          });
-          return;
-        }
-        res.json({
-          ok: true,
-          delivered: true,
-          configured: true,
-          provider: 'resend',
-          messageId: data.id || null,
-        });
-        return;
-      } catch (err) {
-        res.status(200).json({
-          ok: false,
-          delivered: false,
-          configured: true,
-          provider: 'resend',
-          error: err instanceof Error ? err.message : 'Erreur réseau Resend.',
-        });
-        return;
-      }
+    if (!cfg.configured) {
+      res.json({
+        ok: false,
+        sent: false,
+        configured: false,
+        error: "Aucun service d'envoi d'e-mail (Resend ou SMTP) n'est configuré sur le serveur.",
+      });
+      return;
     }
 
-    // 2. Nodemailer SMTP (Gmail App Password / Custom SMTP)
-    if (cfg.provider === 'smtp') {
-      try {
-        const port = Number(process.env.SMTP_PORT || 465);
-        const secure =
-          process.env.SMTP_SECURE !== undefined
-            ? process.env.SMTP_SECURE === 'true'
-            : port === 465;
+    recordBucketFailure(ipKey, SERVER_MAX_ATTEMPTS + 3);
+    recordBucketFailure(emailKey, 4);
 
-        const transporter = nodemailer.createTransport({
-          host: process.env.SMTP_HOST!.trim(),
-          port,
-          secure,
-          auth: {
-            user: process.env.SMTP_USER!.trim(),
-            pass: process.env.SMTP_PASS!.trim(),
-          },
-        });
+    const otpCode = String(crypto.randomInt(100000, 1000000));
+    adminResetCodes.set(rawEmail, {
+      codeHash: hashResetOtp(rawEmail, otpCode),
+      expiresAt: Date.now() + RESET_OTP_TTL_MS,
+      attempts: 0,
+    });
 
-        const hasLocalLogo = fs.existsSync(LOGO_PUBLIC_PATH);
-        let finalHtml = html;
-        const attachments: Array<{
-          filename: string;
-          path: string;
-          cid: string;
-        }> = [];
+    const subject = 'POS_TECH — Code de réinitialisation Administrateur';
+    const text = `Votre code de vérification POS_TECH pour réinitialiser le mot de passe administrateur est : ${otpCode}. Ce code expire dans 15 minutes.`;
+    const html = `
+      <div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:16px;background:#ffffff;">
+        <h2 style="margin:0 0 12px;color:#071F49;font-size:20px;">Réinitialisation mot de passe Administrateur</h2>
+        <p style="margin:0 0 16px;color:#475569;font-size:14px;line-height:1.5;">
+          Utilisez le code de sécurité ci-dessous pour définir un nouveau mot de passe sur votre compte administrateur POS_TECH :
+        </p>
+        <div style="margin:0 0 18px;padding:16px;border-radius:12px;background:#F3F6FB;text-align:center;font-size:28px;font-weight:700;letter-spacing:6px;color:#0866E9;font-family:monospace;">
+          ${otpCode}
+        </div>
+        <p style="margin:0;color:#64748b;font-size:12px;line-height:1.5;">
+          Ce code expire dans 15 minutes. Si vous n'êtes pas à l'origine de cette demande, ignorez cet e-mail.
+        </p>
+      </div>
+    `;
 
-        if (hasLocalLogo && finalHtml) {
-          finalHtml = finalHtml.replace(
-            /https?:\/\/[^"'\s]+\/assets\/aistudio\/POS_TECH_logo_preview_173c7bb6\.png/g,
-            'cid:postech-logo@pos-tech'
-          );
-          finalHtml = finalHtml.replace(
-            /\/assets\/aistudio\/POS_TECH_logo_preview_173c7bb6\.png/g,
-            'cid:postech-logo@pos-tech'
-          );
-          if (finalHtml.includes('cid:postech-logo@pos-tech')) {
-            attachments.push({
-              filename: 'pos_tech_logo.png',
-              path: LOGO_PUBLIC_PATH,
-              cid: 'postech-logo@pos-tech',
-            });
-          }
-        }
-
-        const fromAddress =
-          process.env.SMTP_FROM?.trim() ||
-          `POS_TECH <${process.env.SMTP_USER!.trim()}>`;
-
-        const info = await transporter.sendMail({
-          from: fromAddress,
-          to,
-          subject,
-          text: text || undefined,
-          html: finalHtml || undefined,
-          replyTo: replyTo && isSimpleValidEmail(replyTo) ? replyTo : undefined,
-          attachments,
-        });
-
-        res.json({
-          ok: true,
-          delivered: true,
-          configured: true,
-          provider: 'smtp',
-          messageId: info.messageId,
-        });
-        return;
-      } catch (err) {
-        res.status(200).json({
-          ok: false,
-          delivered: false,
-          configured: true,
-          provider: 'smtp',
-          error: err instanceof Error ? err.message : 'Échec d’envoi SMTP.',
-        });
-        return;
-      }
+    const mailRes = await sendServerEmail({ to: rawEmail, subject, html, text });
+    if (!mailRes.delivered) {
+      adminResetCodes.delete(rawEmail);
+      res.status(200).json({
+        ok: false,
+        sent: false,
+        configured: true,
+        error: mailRes.error || "Impossible d'envoyer l'e-mail de réinitialisation.",
+      });
+      return;
     }
 
-    // 3. No server mail provider configured yet — keep clean non-blocking response
     res.json({
       ok: true,
-      delivered: false,
-      configured: false,
-      provider: 'none',
-      reason: 'not_configured',
+      sent: true,
+      configured: true,
+      provider: mailRes.provider,
+    });
+  });
+
+  app.post('/api/auth/admin-reset/verify', (req, res) => {
+    const rawEmail = sanitizeHeaderLine(String(req.body?.email || '')).toLowerCase();
+    const code = String(req.body?.code || '').trim();
+    const rawPassword = typeof req.body?.newPassword === 'string' ? req.body.newPassword.trim() : '';
+
+    if (!isSimpleValidEmail(rawEmail)) {
+      res.status(400).json({ ok: false, error: 'Adresse e-mail invalide.' });
+      return;
+    }
+    if (!/^\d{6}$/.test(code)) {
+      res.status(400).json({ ok: false, error: 'Le code de vérification doit contenir 6 chiffres.' });
+      return;
+    }
+    if (rawPassword.length < 6 || rawPassword.length > 256) {
+      res.status(400).json({ ok: false, error: 'Le nouveau mot de passe doit contenir au moins 6 caractères.' });
+      return;
+    }
+
+    const clientIp = getClientIp(req);
+    const verifyIpKey = `admin_reset_verify:ip:${clientIp}`;
+    const ipGuard = evaluateBucket(loginGuardBuckets.get(verifyIpKey), SERVER_MAX_ATTEMPTS + 5);
+    if (!ipGuard.allowed) {
+      res.status(429).json({
+        ok: false,
+        error: `Trop de tentatives. Réessayez dans ${ipGuard.remainingSeconds} seconde(s).`,
+      });
+      return;
+    }
+
+    const entry = adminResetCodes.get(rawEmail);
+    if (!entry || Date.now() > entry.expiresAt) {
+      adminResetCodes.delete(rawEmail);
+      recordBucketFailure(verifyIpKey, SERVER_MAX_ATTEMPTS + 5);
+      res.status(400).json({ ok: false, error: 'Code expiré ou introuvable. Veuillez en demander un nouveau.' });
+      return;
+    }
+
+    entry.attempts += 1;
+    if (entry.attempts > SERVER_MAX_ATTEMPTS) {
+      adminResetCodes.delete(rawEmail);
+      recordBucketFailure(verifyIpKey, SERVER_MAX_ATTEMPTS + 5);
+      res.status(429).json({ ok: false, error: 'Trop de codes incorrects. Veuillez demander un nouveau code.' });
+      return;
+    }
+
+    const providedBuf = Buffer.from(hashResetOtp(rawEmail, code), 'hex');
+    const expectedBuf = Buffer.from(entry.codeHash, 'hex');
+    const isMatch =
+      providedBuf.length === expectedBuf.length &&
+      crypto.timingSafeEqual(providedBuf, expectedBuf);
+
+    if (!isMatch) {
+      recordBucketFailure(verifyIpKey, SERVER_MAX_ATTEMPTS + 5);
+      res.status(400).json({ ok: false, error: 'Code de vérification incorrect.' });
+      return;
+    }
+
+    adminResetCodes.delete(rawEmail);
+    loginGuardBuckets.delete(verifyIpKey);
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(rawPassword, salt, 64).toString('hex');
+    res.json({
+      ok: true,
+      passwordHash: `scrypt$${salt}$${derived}`,
     });
   });
 

@@ -101,6 +101,7 @@ export interface UserDraft {
   avatarMode?: 'file' | 'url';
   form: {
     full_name: string;
+    username?: string;
     email: string;
     phone: string;
     role_id: string;

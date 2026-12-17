@@ -1214,9 +1214,13 @@ export async function syncRemoteTenantsAndAuth(): Promise<{
 
   const existingProfiles = await db.profiles.toArray();
   const existingPasswordHashMap = new Map<string, string>();
+  const existingUsernameMap = new Map<string, string>();
   existingProfiles.forEach((p) => {
     if (p.local_password_hash) {
       existingPasswordHashMap.set(p.id, p.local_password_hash);
+    }
+    if (p.username) {
+      existingUsernameMap.set(p.id, p.username);
     }
   });
 
@@ -1225,8 +1229,10 @@ export async function syncRemoteTenantsAndAuth(): Promise<{
     .filter((p) => !DEMO_ONLY_USER_IDS.has(p.id))
     .map((p) => {
       const preservedHash = existingPasswordHashMap.get(p.id);
+      const preservedUsername = existingUsernameMap.get(p.id);
       return {
         ...p,
+        username: p.username || preservedUsername,
         is_platform_super_admin: isPlatformSuperAdminEmail(p.email),
         ...(preservedHash ? { local_password_hash: preservedHash } : {}),
       };

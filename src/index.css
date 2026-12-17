@@ -248,40 +248,55 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.42);
 }
 
-/* Visible scrollbar for transparent sidebar */
+/* Visible, comfortable-width scrollbar for sidebar */
 .sidebar-scrollbar {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(7, 31, 73, 0.2) rgba(7, 31, 73, 0.04);
+  scrollbar-gutter: stable;
 }
 
-html.dark .sidebar-scrollbar {
-  scrollbar-color: rgba(148, 163, 184, 0.28) rgba(148, 163, 184, 0.06);
+@supports (-moz-appearance: none) {
+  .sidebar-scrollbar {
+    scrollbar-width: auto;
+    scrollbar-color: rgba(7, 31, 73, 0.3) rgba(7, 31, 73, 0.06);
+  }
+
+  html.dark .sidebar-scrollbar {
+    scrollbar-color: rgba(148, 163, 184, 0.38) rgba(148, 163, 184, 0.08);
+  }
 }
 
 .sidebar-scrollbar::-webkit-scrollbar {
-  width: 6px;
+  width: 10px;
 }
 
 .sidebar-scrollbar::-webkit-scrollbar-track {
-  background: rgba(7, 31, 73, 0.04);
+  background: rgba(7, 31, 73, 0.06);
   border-radius: 9999px;
 }
 
 .sidebar-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(7, 31, 73, 0.2);
+  background: rgba(7, 31, 73, 0.28);
   border-radius: 9999px;
+  min-height: 36px;
 }
 
 .sidebar-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(7, 31, 73, 0.35);
+  background: rgba(7, 31, 73, 0.45);
+}
+
+.sidebar-scrollbar::-webkit-scrollbar-thumb:active {
+  background: rgba(7, 31, 73, 0.6);
 }
 
 html.dark .sidebar-scrollbar::-webkit-scrollbar-track {
-  background: rgba(148, 163, 184, 0.06);
+  background: rgba(148, 163, 184, 0.08);
 }
 
 html.dark .sidebar-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.28);
+  background: rgba(148, 163, 184, 0.36);
+}
+
+html.dark .sidebar-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.54);
 }
 
 /* Thermal receipt print rules for 58mm and 80mm printers */

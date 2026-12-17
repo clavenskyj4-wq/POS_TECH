@@ -23,6 +23,7 @@ import { buildAuditEntry, recordAuditEvent } from '../services/auditService';
 
 const EMPTY_USER_FORM: UserDraft['form'] = {
   full_name: '',
+  username: '',
   email: '',
   phone: '',
   role_id: '',
@@ -133,11 +134,34 @@ export const UsersPage: React.FC = () => {
     const now = new Date().toISOString();
     const form = userDraft.form;
     const cleanName = form.full_name.trim();
+    const cleanUsername = (form.username || '').trim();
     const cleanEmail = form.email.trim().toLowerCase();
     const cleanPhone = sanitizePhoneForStorage(form.phone);
     const cleanAvatar = form.avatar_url?.trim() || undefined;
     const cleanPin = form.pin_code?.trim() || undefined;
     const cleanPassword = accountPassword.trim();
+
+    if (cleanUsername) {
+      if (cleanUsername.includes('@') || /\s/.test(cleanUsername) || cleanUsername.length < 3) {
+        const msg =
+          "Le nom d'utilisateur doit contenir au moins 3 caractères, sans espace et sans @.";
+        setFormError(msg);
+        showToast("Nom d'utilisateur invalide", msg, 'error');
+        return;
+      }
+      const duplicateUsername = profiles.find(
+        (p) =>
+          p.id !== userDraft.editingId &&
+          p.username &&
+          p.username.trim().toLowerCase() === cleanUsername.toLowerCase()
+      );
+      if (duplicateUsername) {
+        const msg = "Ce nom d'utilisateur est déjà utilisé par un autre compte.";
+        setFormError(msg);
+        showToast("Nom d'utilisateur indisponible", msg, 'error');
+        return;
+      }
+    }
 
     if (!isValidEmail(cleanEmail)) {
       const msg = 'Veuillez saisir une adresse e-mail valide.';
@@ -195,7 +219,7 @@ export const UsersPage: React.FC = () => {
           const supabase = getSupabaseClient();
           const { data: sess } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
           if (supabase && sess.session?.user) {
-            const rpcRes = await supabase.rpc('tenant_update_user_account', {
+            let rpcRes = await supabase.rpc('tenant_update_user_account', {
               p_tenant_id: activeTenantId,
               p_user_id: userDraft.editingId,
               p_full_name: cleanName,
@@ -204,10 +228,38 @@ export const UsersPage: React.FC = () => {
               p_pin_code: cleanPin || null,
               p_avatar_url: cleanAvatar ?? '',
               p_new_password: cleanPassword || null,
+              p_username: cleanUsername,
             });
+            if (
+              rpcRes.error &&
+              (rpcRes.error.message?.includes('does not exist') ||
+                rpcRes.error.message?.includes('Could not find the function') ||
+                rpcRes.error.code === 'PGRST202' ||
+                rpcRes.error.code === '42883')
+            ) {
+              // Fallback vers l'ancienne signature à 8 paramètres (migration 022) si la 026 n'est pas encore appliquée
+              rpcRes = await supabase.rpc('tenant_update_user_account', {
+                p_tenant_id: activeTenantId,
+                p_user_id: userDraft.editingId,
+                p_full_name: cleanName,
+                p_phone: cleanPhone || null,
+                p_role_id: roleId,
+                p_pin_code: cleanPin || null,
+                p_avatar_url: cleanAvatar ?? '',
+                p_new_password: cleanPassword || null,
+              });
+              if (!rpcRes.error && cleanUsername) {
+                remoteSyncNote =
+                  "Profil mis à jour. Exécutez la migration 026 dans Supabase pour synchroniser le nom d'utilisateur.";
+              }
+            }
             if (rpcRes.error) {
               const errMsg = rpcRes.error.message || '';
-              if (errMsg.includes('does not exist') || rpcRes.error.code === 'PGRST202') {
+              if (
+                errMsg.includes('does not exist') ||
+                errMsg.includes('Could not find the function') ||
+                rpcRes.error.code === 'PGRST202'
+              ) {
                 if (targetTu && (cleanPin || targetTu.role_id !== roleId)) {
                   const supaPatch: Record<string, string> = {};
                   if (targetTu.role_id !== roleId) supaPatch.role_id = roleId;
@@ -216,7 +268,7 @@ export const UsersPage: React.FC = () => {
                 }
                 if (cleanPassword) {
                   remoteSyncNote =
-                    'Mot de passe enregistré localement. Exécutez la migration 022 dans Supabase pour synchroniser le changement de mot de passe.';
+                    'Mot de passe enregistré localement. Exécutez les migrations 022 et 026 dans Supabase pour synchroniser le changement de mot de passe.';
                 }
               } else {
                 throw new Error(errMsg);
@@ -237,7 +289,7 @@ export const UsersPage: React.FC = () => {
           entityId: userDraft.editingId,
           entityLabel: `${cleanName} (${cleanEmail})`,
           oldValue: `${targetProfile?.full_name || ''} · Rôle : ${oldRoleName}`,
-          newValue: `${cleanName} · Rôle : ${newRoleName}${cleanPin ? ' · PIN mis à jour' : ''}${cleanPassword ? ' · Mot de passe mis à jour' : ''}`,
+          newValue: `${cleanName}${cleanUsername ? ` (@${cleanUsername})` : ''} · Rôle : ${newRoleName}${cleanPin ? ' · PIN mis à jour' : ''}${cleanPassword ? ' · Mot de passe mis à jour' : ''}`,
           severity: roleChanged || Boolean(cleanPin) || Boolean(cleanPassword) ? 'warning' : 'info',
           createdAt: now,
         });
@@ -247,6 +299,7 @@ export const UsersPage: React.FC = () => {
             await db.profiles.put({
               ...targetProfile,
               full_name: cleanName,
+              username: cleanUsername || undefined,
               email: cleanEmail,
               phone: cleanPhone,
               avatar_url: cleanAvatar,
@@ -304,7 +357,7 @@ export const UsersPage: React.FC = () => {
         const { data: sess } = supabase ? await supabase.auth.getSession() : { data: { session: null } };
 
         if (supabase && sess.session?.user) {
-          const rpcRes = await supabase.rpc('tenant_create_user_account', {
+          let rpcRes = await supabase.rpc('tenant_create_user_account', {
             p_tenant_id: activeTenantId,
             p_full_name: cleanName,
             p_email: cleanEmail,
@@ -313,7 +366,32 @@ export const UsersPage: React.FC = () => {
             p_role_id: roleId,
             p_pin_code: cleanPin || null,
             p_avatar_url: cleanAvatar || null,
+            p_username: cleanUsername || null,
           });
+
+          if (
+            rpcRes.error &&
+            (rpcRes.error.message?.includes('does not exist') ||
+              rpcRes.error.message?.includes('Could not find the function') ||
+              rpcRes.error.code === 'PGRST202' ||
+              rpcRes.error.code === '42883')
+          ) {
+            // Fallback vers la signature à 8 paramètres (migration 022) si la 026 n'est pas encore appliquée
+            rpcRes = await supabase.rpc('tenant_create_user_account', {
+              p_tenant_id: activeTenantId,
+              p_full_name: cleanName,
+              p_email: cleanEmail,
+              p_password: cleanPassword,
+              p_phone: cleanPhone || null,
+              p_role_id: roleId,
+              p_pin_code: cleanPin || null,
+              p_avatar_url: cleanAvatar || null,
+            });
+            if (!rpcRes.error && cleanUsername) {
+              remoteWarning =
+                "Compte créé sur Supabase. Exécutez la migration 026 dans Supabase pour activer la connexion par nom d'utilisateur.";
+            }
+          }
 
           if (!rpcRes.error && rpcRes.data) {
             const payload = rpcRes.data as { user_id?: string; tenant_user_id?: string };
@@ -417,6 +495,7 @@ export const UsersPage: React.FC = () => {
         await db.profiles.put({
           id: userId,
           full_name: cleanName,
+          username: cleanUsername || existingProfileRecord?.username,
           email: cleanEmail,
           phone: cleanPhone,
           avatar_url: cleanAvatar,
@@ -452,7 +531,7 @@ export const UsersPage: React.FC = () => {
         'Compte utilisateur créé',
         remoteWarning ||
           (remoteProvisioned
-            ? `${cleanName} peut maintenant se connecter à votre entreprise avec son e-mail et son mot de passe.`
+            ? `${cleanName} peut maintenant se connecter à votre entreprise avec son e-mail${cleanUsername ? ` ou son identifiant « ${cleanUsername} »` : ''} et son mot de passe.`
             : `${cleanName} a été ajouté localement avec son mot de passe pour cette entreprise.`),
         remoteWarning ? 'warning' : 'success'
       );
@@ -640,7 +719,18 @@ export const UsersPage: React.FC = () => {
                           )}
                           <div className="min-w-0">
                             <p className="truncate">{prof?.full_name || 'Utilisateur'}</p>
-                            {prof?.phone && <p className="text-[11px] font-normal text-slate-400">{prof.phone}</p>}
+                            <div className="flex items-center gap-2 flex-wrap">
+                              {prof?.username && (
+                                <span className="text-[11px] font-semibold text-[#0875F9]">
+                                  @{prof.username}
+                                </span>
+                              )}
+                              {prof?.phone && (
+                                <span className="text-[11px] font-normal text-slate-400">
+                                  {prof.phone}
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </div>
                       </td>
@@ -691,6 +781,7 @@ export const UsersPage: React.FC = () => {
                                 avatarMode: prof.avatar_url && !prof.avatar_url.startsWith('data:') ? 'url' : 'file',
                                 form: {
                                   full_name: prof.full_name,
+                                  username: prof.username || '',
                                   email: prof.email,
                                   phone: prof.phone || '',
                                   role_id: tu.role_id,
@@ -930,6 +1021,24 @@ export const UsersPage: React.FC = () => {
               onChange={(e) => updateUserForm({ full_name: e.target.value })}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
             />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 mb-1">
+              Nom d&apos;utilisateur (connexion)
+            </label>
+            <input
+              type="text"
+              autoComplete="username"
+              placeholder="Ex : caissier.marc (optionnel)"
+              value={userDraft.form.username || ''}
+              onChange={(e) =>
+                updateUserForm({ username: e.target.value.replace(/\s+/g, '') })
+              }
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+            />
+            <p className="text-[11px] text-slate-400 mt-1">
+              Permet à l&apos;utilisateur de se connecter avec ce pseudo à la place de son e-mail.
+            </p>
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">

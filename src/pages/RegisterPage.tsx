@@ -59,6 +59,7 @@ export const RegisterPage: React.FC = () => {
 
   const [selectedPlan, setSelectedPlan] = useState<PublicPlanCode>(validInitialPlan);
   const [fullName, setFullName] = useState('');
+  const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [companyName, setCompanyName] = useState('');
@@ -156,6 +157,14 @@ export const RegisterPage: React.FC = () => {
       return;
     }
 
+    const cleanUsername = username.trim();
+    if (cleanUsername) {
+      if (cleanUsername.includes('@') || /\s/.test(cleanUsername) || cleanUsername.length < 3) {
+        setError("Le nom d'utilisateur doit contenir au moins 3 caractères, sans espace et sans @.");
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
       const tenantPayload = {
@@ -178,6 +187,16 @@ export const RegisterPage: React.FC = () => {
           ...tenantPayload,
           ownerUserId: supabaseUserId,
         });
+        if (cleanUsername) {
+          const existingProf = await db.profiles.get(supabaseUserId);
+          if (existingProf) {
+            await db.profiles.put({ ...existingProf, username: cleanUsername, updated_at: new Date().toISOString() });
+          }
+          const supaClient = getSupabaseClient();
+          if (supaClient) {
+            await supaClient.from('profiles').update({ username: cleanUsername }).eq('id', supabaseUserId);
+          }
+        }
         sessionStorage.removeItem(PENDING_TENANT_KEY);
         navigateTo('/app');
         return;
@@ -189,6 +208,9 @@ export const RegisterPage: React.FC = () => {
           ...tenantPayload,
           ownerUserId: user.id,
         });
+        if (cleanUsername) {
+          await db.profiles.update(user.id, { username: cleanUsername, updated_at: new Date().toISOString() });
+        }
         sessionStorage.removeItem(PENDING_TENANT_KEY);
         navigateTo('/app');
         return;
@@ -202,7 +224,12 @@ export const RegisterPage: React.FC = () => {
 
       sessionStorage.setItem(PENDING_TENANT_KEY, JSON.stringify(tenantPayload));
 
-      const signUpRes = await signUpWithSupabase(email.trim(), password, fullName.trim());
+      const signUpRes = await signUpWithSupabase(
+        email.trim(),
+        password,
+        fullName.trim(),
+        cleanUsername || undefined
+      );
       if (signUpRes.needsEmailConfirmation) {
         setEmailConfirmationSent(true);
         return;
@@ -503,7 +530,7 @@ export const RegisterPage: React.FC = () => {
                       1. Compte Administrateur
                     </h2>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div className="sm:col-span-2">
+                      <div>
                         <label className="block text-xs font-semibold text-slate-600 mb-1">
                           Nom complet <RequiredMark />
                         </label>
@@ -515,6 +542,22 @@ export const RegisterPage: React.FC = () => {
                             placeholder="Votre nom complet"
                             value={fullName}
                             onChange={(e) => setFullName(e.target.value)}
+                            className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 mb-1">
+                          Nom d&apos;utilisateur (optionnel)
+                        </label>
+                        <div className="relative">
+                          <User className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            autoComplete="username"
+                            placeholder="Ex : admin.boutique"
+                            value={username}
+                            onChange={(e) => setUsername(e.target.value.replace(/\s+/g, ''))}
                             className="w-full rounded-xl border border-slate-300 pl-9 pr-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
                           />
                         </div>
