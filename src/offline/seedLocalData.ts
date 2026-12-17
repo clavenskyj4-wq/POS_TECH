@@ -1,6 +1,8 @@
 import { db } from './dexieDb';
 import { DEFAULT_MOBILE_MONEY_FEES } from '../utils/mobileMoney';
 import { buildDefaultSaasPlans } from '../utils/saasPlans';
+import { isDesktopEdition } from '../desktop/desktopMode';
+import { initDesktopDiskBridge } from '../desktop/desktopDiskBridge';
 import type {
   CashRegister,
   CashSession,
@@ -674,7 +676,61 @@ async function ensureHrBackfill(): Promise<void> {
   }
 }
 
+export async function ensureDesktopBaseRoles(): Promise<void> {
+  const roles: Role[] = [
+    { id: ROLE_IDS.tenant_admin, code: 'tenant_admin', name: 'Administrateur', description: "Gestion complète de l'entreprise" },
+    { id: ROLE_IDS.manager, code: 'manager', name: 'Gestionnaire', description: 'Catalogue, stock, achats et ventes' },
+    { id: ROLE_IDS.cashier, code: 'cashier', name: 'Caissier', description: 'Encaissements POS et clients' },
+    { id: ROLE_IDS.stock_keeper, code: 'stock_keeper', name: 'Magasinier', description: 'Inventaires et réceptions' },
+    { id: ROLE_IDS.accountant, code: 'accountant', name: 'Comptable', description: 'Trésorerie et rapports' },
+  ];
+
+  const desktopPerms = ALL_PERMISSIONS.filter((p) => p.code !== 'saas.admin');
+  const permissions: Permission[] = desktopPerms.map((p, idx) => ({
+    id: `perm-${idx + 1}`,
+    code: p.code,
+    module: p.module,
+    description: p.description,
+  }));
+
+  const rolePermissions: RolePermission[] = [];
+  for (const [roleCode, perms] of Object.entries(ROLE_DEFAULT_PERMS) as [RoleCode, PermissionCode[]][]) {
+    if (roleCode === 'super_admin') continue;
+    for (const permCode of perms) {
+      if (permCode === 'saas.admin') continue;
+      const perm = permissions.find((p) => p.code === permCode);
+      if (perm) {
+        rolePermissions.push({
+          id: `rp-${roleCode}-${perm.id}`,
+          role_id: ROLE_IDS[roleCode],
+          permission_id: perm.id,
+        });
+      }
+    }
+  }
+
+  await db.transaction('rw', [db.roles, db.permissions, db.rolePermissions], async () => {
+    await db.roles.bulkPut(roles);
+    await db.permissions.bulkPut(permissions);
+    await db.rolePermissions.bulkPut(rolePermissions);
+  });
+}
+
 export async function ensureSeeded(): Promise<void> {
+  if (isDesktopEdition()) {
+    await initDesktopDiskBridge();
+    await ensureDesktopBaseRoles();
+    const existingTenants = await db.tenants.count();
+    if (existingTenants > 0) {
+      await ensurePhase1Backfills();
+      await ensurePhase2Backfills();
+      await ensurePhase3Backfills();
+      await ensurePhase4And5Backfills();
+      await ensureHrBackfill();
+    }
+    return;
+  }
+
   await migrateLegacyPosProIndexedDbIfNeeded();
 
   const existingPlans = await db.saasPlans.count();

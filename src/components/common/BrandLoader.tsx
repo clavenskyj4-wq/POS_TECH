@@ -1,4 +1,5 @@
 import React from 'react';
+import { resolvePublicAsset } from '../../desktop/desktopMode';
 
 export const BRAND_LOGO_SPIN_SRC = '/assets/aistudio/POS_TECH_logo_preview_173c7bb6.png';
 
@@ -30,7 +31,7 @@ export const BrandLoader: React.FC<BrandLoaderProps> = ({
         aria-label={label || 'Chargement en cours'}
       >
         <img
-          src={BRAND_LOGO_SPIN_SRC}
+          src={resolvePublicAsset(BRAND_LOGO_SPIN_SRC)}
           alt="POS_TECH"
           className="w-full h-full object-contain select-none"
         />

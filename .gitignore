@@ -1,6 +1,11 @@
 node_modules/
 build/
+!desktop/build/
+!desktop/build/icon.png
+!desktop/build/icon.ico
 dist/
+desktop/app-dist/
+desktop/dist-exe/
 coverage/
 .DS_Store
 *.log

@@ -19,6 +19,7 @@ import {
   signInWithGooglePopup,
   signOutGoogle,
 } from '../services/googleAuthService';
+import { isDesktopEdition } from '../desktop/desktopMode';
 import type { PermissionCode, Profile, Role, RoleCode } from '../types/database';
 
 interface AuthContextValue {
@@ -120,7 +121,7 @@ export const AuthProvider: React.FC<{
 
   const user = React.useMemo(() => {
     if (!rawUser) return null;
-    const isStrictSuperAdmin = isPlatformSuperAdminEmail(rawUser.email);
+    const isStrictSuperAdmin = !isDesktopEdition() && isPlatformSuperAdminEmail(rawUser.email);
     return rawUser.is_platform_super_admin === isStrictSuperAdmin
       ? rawUser
       : { ...rawUser, is_platform_super_admin: isStrictSuperAdmin };
@@ -139,7 +140,7 @@ export const AuthProvider: React.FC<{
 
   const activeRole = useLiveQuery(
     async () => {
-      const isStrictOwner = isPlatformSuperAdminEmail(user?.email);
+      const isStrictOwner = !isDesktopEdition() && isPlatformSuperAdminEmail(user?.email);
       if (!membership) {
         if (isStrictOwner) {
           return db.roles.where('code').equals('super_admin').first();
@@ -178,10 +179,12 @@ export const AuthProvider: React.FC<{
 
   const signOut = useCallback(async (reason: 'manual' | 'inactivity' = 'manual') => {
     explicitLoginPendingRef.current = false;
-    await signOutGoogle().catch(() => {});
-    const supabase = getSupabaseClient();
-    if (supabase) {
-      await supabase.auth.signOut().catch(() => {});
+    if (!isDesktopEdition()) {
+      await signOutGoogle().catch(() => {});
+      const supabase = getSupabaseClient();
+      if (supabase) {
+        await supabase.auth.signOut().catch(() => {});
+      }
     }
     setSupabaseEmail(null);
     setSupabaseUserId(null);
@@ -256,6 +259,7 @@ export const AuthProvider: React.FC<{
   }, [isAuthenticated, signOut]);
 
   useEffect(() => {
+    if (isDesktopEdition()) return;
     const supabase = getSupabaseClient();
     if (!supabase) return;
 
@@ -339,17 +343,20 @@ export const AuthProvider: React.FC<{
   }, [markUserLoggedIn]);
 
   useEffect(() => {
+    if (isDesktopEdition()) return;
     const unsubscribe = initGoogleAuthListener();
     return () => {
       unsubscribe();
     };
   }, []);
 
-  const isPlatformOwner = Boolean(
-    user &&
-      isPlatformSuperAdminEmail(user.email) &&
-      (!supabaseEmail || isPlatformSuperAdminEmail(supabaseEmail))
-  );
+  const isPlatformOwner =
+    !isDesktopEdition() &&
+    Boolean(
+      user &&
+        isPlatformSuperAdminEmail(user.email) &&
+        (!supabaseEmail || isPlatformSuperAdminEmail(supabaseEmail))
+    );
 
   const hasPermission = useCallback(
     (perm: PermissionCode) => {

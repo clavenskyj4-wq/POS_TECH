@@ -29,6 +29,7 @@ export const productSchema = z.object({
   min_stock_threshold: z.coerce.number().int().min(0, 'Le seuil minimum doit être positif'),
   unit: z.string().trim().min(1, "L'unité est requise"),
   expiration_date: z.string().trim().optional().or(z.literal('')),
+  supplier_id: z.string().trim().optional().or(z.literal('')),
   image_url: z
     .string()
     .trim()

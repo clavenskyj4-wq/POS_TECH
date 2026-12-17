@@ -58,6 +58,12 @@ function sanitizeRecordForSupabase(
     if (!clean.expiration_date) {
       clean.expiration_date = null;
     }
+    if (!clean.supplier_id) {
+      clean.supplier_id = null;
+    }
+    if (!clean.supplier_name) {
+      clean.supplier_name = null;
+    }
   } else if (tableName === 'sales') {
     clean.cashier_id = sanitizeActorId(clean.cashier_id as string | undefined, authUserId);
     if (!clean.store_id) clean.store_id = null;
@@ -555,7 +561,20 @@ export async function pushTenantSnapshotToSupabase(tenantId: string): Promise<{ 
     if (products.length) {
       const cleanProducts = products.map((p) => sanitizeRecordForSupabase('products', p as unknown as Record<string, unknown>, authUserId));
       const { error } = await supabase.from('products').upsert(cleanProducts, { onConflict: 'id' });
-      if (error) throw error;
+      if (error) {
+        if ((error.message || '').includes('supplier_')) {
+          const fallbackProducts = cleanProducts.map((p) => {
+            const copy = { ...p };
+            delete copy.supplier_id;
+            delete copy.supplier_name;
+            return copy;
+          });
+          const { error: fbErr } = await supabase.from('products').upsert(fallbackProducts, { onConflict: 'id' });
+          if (fbErr) throw fbErr;
+        } else {
+          throw error;
+        }
+      }
       pushed += cleanProducts.length;
     }
     if (customers.length) {
@@ -979,13 +998,26 @@ export async function runSyncCycle(
               item.table_name === 'loyalty_transactions',
           });
           if (error) {
-            const isLockedSession =
-              item.table_name === 'cash_sessions' &&
-              (error.message || '').toLowerCase().includes('verrouill');
-            const isImmutableReturn =
-              (item.table_name === 'sale_returns' || item.table_name === 'supplier_payments') &&
-              (error.message || '').toLowerCase().includes('immuables');
-            if (!isLockedSession && !isImmutableReturn) throw error;
+            if (
+              item.table_name === 'products' &&
+              (error.message || '').includes('supplier_')
+            ) {
+              const fallbackPayload = { ...cleanPayload };
+              delete fallbackPayload.supplier_id;
+              delete fallbackPayload.supplier_name;
+              const { error: fbErr } = await supabase
+                .from('products')
+                .upsert(fallbackPayload, { onConflict: 'id' });
+              if (fbErr) throw fbErr;
+            } else {
+              const isLockedSession =
+                item.table_name === 'cash_sessions' &&
+                (error.message || '').toLowerCase().includes('verrouill');
+              const isImmutableReturn =
+                (item.table_name === 'sale_returns' || item.table_name === 'supplier_payments') &&
+                (error.message || '').toLowerCase().includes('immuables');
+              if (!isLockedSession && !isImmutableReturn) throw error;
+            }
           }
         } else if (item.operation === 'delete') {
           const { error } = await supabase.from(item.table_name).delete().eq('id', item.record_id).eq('tenant_id', tenantId);

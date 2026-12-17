@@ -24,6 +24,7 @@ export interface ProductDraft {
     min_stock_threshold: string;
     unit: string;
     expiration_date: string;
+    supplier_id: string;
     image_url: string;
     description: string;
   };

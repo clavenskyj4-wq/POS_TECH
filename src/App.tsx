@@ -34,9 +34,18 @@ import { ThermalReceiptModal } from './components/pos/ThermalReceiptModal';
 import { ReceiptVerifierModal } from './components/pos/ReceiptVerifierModal';
 import { BrandLoader } from './components/common/BrandLoader';
 import { getQueryParam, isPublicLandingPath, navigateTo, useAppRoute } from './utils/router';
+import { isDesktopEdition } from './desktop/desktopMode';
+import { hasCompletedDesktopSetup } from './desktop/desktopDiskBridge';
+import { DesktopSetupPage } from './desktop/DesktopSetupPage';
 import type { AppModuleId } from './types/database';
 
-const AppContent: React.FC = () => {
+interface AppContentProps {
+  desktopSetupDone: boolean;
+  onDesktopSetupComplete: () => void;
+}
+
+const AppContent: React.FC<AppContentProps> = ({ desktopSetupDone, onDesktopSetupComplete }) => {
+  const desktopMode = isDesktopEdition();
   const { path } = useAppRoute();
   const { isAuthenticated, isPlatformOwner, user, activeRole, hasPermission, welcomeVisible, dismissWelcome, signOut } = useAuth();
   const { activeTenant, settings, trialStatus, isTenantLoading } = useTenant();
@@ -100,8 +109,26 @@ const AppContent: React.FC = () => {
     }
   }, [verifyParam]);
 
-  // Protect private routes (/app, /super-admin)
+  // Protect private & desktop routes
   useEffect(() => {
+    if (desktopMode) {
+      if (!desktopSetupDone) return;
+      if (
+        isPublicLandingPath(path) ||
+        path === '/inscription' ||
+        path === '/super-admin'
+      ) {
+        navigateTo(isAuthenticated ? '/app' : '/connexion', { replace: true });
+        return;
+      }
+      if (path === '/app' && !isAuthenticated) {
+        navigateTo('/connexion', { replace: true });
+      } else if (path === '/connexion' && isAuthenticated) {
+        navigateTo('/app', { replace: true });
+      }
+      return;
+    }
+
     if ((path === '/app' || path === '/super-admin') && !isAuthenticated) {
       navigateTo('/connexion', { replace: true });
     } else if (path === '/super-admin' && isAuthenticated && user && !isPlatformOwner) {
@@ -109,7 +136,7 @@ const AppContent: React.FC = () => {
     } else if (path === '/connexion' && isAuthenticated) {
       navigateTo('/app', { replace: true });
     }
-  }, [path, isAuthenticated, user, isPlatformOwner]);
+  }, [desktopMode, desktopSetupDone, path, isAuthenticated, user, isPlatformOwner]);
 
   const handleCloseVerifyModal = () => {
     setVerifyModalToken(null);
@@ -129,18 +156,29 @@ const AppContent: React.FC = () => {
   );
 
   const renderPageView = () => {
-    // 1. Public Landing Pages (/, /fonctionnalites, /tarifs, /a-propos)
-    if (isPublicLandingPath(path)) {
-      return <LandingPage currentPath={path} />;
+    // 0. Standalone Desktop Edition First-Run Admin Configuration
+    if (desktopMode && !desktopSetupDone) {
+      return <DesktopSetupPage onSetupComplete={onDesktopSetupComplete} />;
     }
 
-    // 2. Public Authentication Pages (/connexion, /inscription)
-    if (path === '/inscription') {
-      return <RegisterPage />;
-    }
+    if (desktopMode) {
+      if (!isAuthenticated || path === '/connexion') {
+        return <LoginPage redirectTo="/app" />;
+      }
+    } else {
+      // 1. Public Landing Pages (/, /fonctionnalites, /tarifs, /a-propos)
+      if (isPublicLandingPath(path)) {
+        return <LandingPage currentPath={path} />;
+      }
 
-    if (path === '/connexion' || !isAuthenticated) {
-      return <LoginPage redirectTo={path === '/super-admin' ? '/super-admin' : '/app'} />;
+      // 2. Public Authentication Pages (/connexion, /inscription)
+      if (path === '/inscription') {
+        return <RegisterPage />;
+      }
+
+      if (path === '/connexion' || !isAuthenticated) {
+        return <LoginPage redirectTo={path === '/super-admin' ? '/super-admin' : '/app'} />;
+      }
     }
 
     if (user?.is_suspended && !isPlatformOwner) {
@@ -165,7 +203,7 @@ const AppContent: React.FC = () => {
               type="button"
               onClick={async () => {
                 await signOut('manual');
-                navigateTo('/');
+                navigateTo(desktopMode ? '/connexion' : '/');
               }}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#071F49] text-white text-xs font-bold hover:bg-[#0B2A63]"
             >
@@ -181,7 +219,8 @@ const AppContent: React.FC = () => {
     if (
       welcomeVisible &&
       user &&
-      (isPlatformOwner || (activeTenant && !trialStatus.isPendingApproval && !trialStatus.isSuspended))
+      (isPlatformOwner ||
+        (activeTenant && (desktopMode || (!trialStatus.isPendingApproval && !trialStatus.isSuspended))))
     ) {
       return (
         <WelcomeSplashPage
@@ -193,8 +232,8 @@ const AppContent: React.FC = () => {
       );
     }
 
-    // 4. Dedicated 3rd Space: Standalone Super Admin Console (/super-admin) — strictly manofthetech22@gmail.com
-    if (path === '/super-admin' && isPlatformOwner) {
+    // 4. Dedicated 3rd Space: Standalone Super Admin Console (/super-admin) — strictly manofthetech22@gmail.com (disabled in Desktop)
+    if (!desktopMode && path === '/super-admin' && isPlatformOwner) {
       return <SuperAdminPage />;
     }
 
@@ -207,7 +246,7 @@ const AppContent: React.FC = () => {
       );
     }
 
-    if (!isPlatformOwner && (!activeTenant || trialStatus.isPendingApproval)) {
+    if (!desktopMode && !isPlatformOwner && (!activeTenant || trialStatus.isPendingApproval)) {
       return <OnboardingWorkspacePage />;
     }
 
@@ -344,11 +383,16 @@ const AppContent: React.FC = () => {
 
 export default function App() {
   const [ready, setReady] = useState(false);
+  const [desktopSetupDone, setDesktopSetupDone] = useState(true);
   const [activeTenantId, setActiveTenantId] = useState<string>(() => getInitialTenantId());
   const [activeUserId, setActiveUserId] = useState<string | null>(() => getInitialUserId());
 
   useEffect(() => {
-    ensureSeeded().then(() => setReady(true));
+    ensureSeeded().then(async () => {
+      const setupOk = await hasCompletedDesktopSetup();
+      setDesktopSetupDone(setupOk);
+      setReady(true);
+    });
   }, []);
 
   if (!ready) {
@@ -372,7 +416,10 @@ export default function App() {
           setActiveUserId={setActiveUserId}
         >
           <DraftProvider activeTenantId={activeTenantId}>
-            <AppContent />
+            <AppContent
+              desktopSetupDone={desktopSetupDone}
+              onDesktopSetupComplete={() => setDesktopSetupDone(true)}
+            />
           </DraftProvider>
         </AuthProvider>
       </TenantProvider>

@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowRight, ShoppingCart } from 'lucide-react';
+import { resolvePublicAsset } from '../desktop/desktopMode';
 import type { Profile, Tenant } from '../types/database';
 
 interface WelcomeSplashPageProps {
@@ -86,7 +87,7 @@ export const WelcomeSplashPage: React.FC<WelcomeSplashPageProps> = ({
       <header className="relative z-10 w-full max-w-5xl mx-auto flex items-center justify-between gap-4">
         <div className="inline-flex items-center bg-white rounded-xl px-3 py-1.5 shadow-lg shadow-black/25 border border-white/25">
           <img
-            src="/assets/aistudio/Cloud_Commerce_POS_Logo_77aa3c95.png"
+            src={resolvePublicAsset('/assets/aistudio/Cloud_Commerce_POS_Logo_77aa3c95.png')}
             alt="POS_TECH"
             className="h-8 w-auto object-contain"
           />

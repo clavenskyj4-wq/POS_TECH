@@ -41,6 +41,7 @@ import {
   RotateCcw,
   BadgePercent,
   IdCard,
+  HardDrive,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../offline/dexieDb';
@@ -62,6 +63,7 @@ import { sanitizePhoneForStorage } from '../utils/countryCodes';
 import { TerminalLockModal } from '../components/common/TerminalLockModal';
 import { generateSmartTenantAlerts } from '../services/smartAlertService';
 import { syncTenantApprovalInbox } from '../services/approvalEmailService';
+import { isDesktopEdition } from '../desktop/desktopMode';
 import type { AppModuleId, PermissionCode } from '../types/database';
 
 interface MainLayoutProps {
@@ -141,6 +143,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   const { showToast } = useToast();
   const [scanningAlerts, setScanningAlerts] = useState(false);
 
+  const desktopMode = isDesktopEdition();
   const isNavItemAllowed = (item: NavItemConfig) => {
     if (item.requiredPerm) return hasPermission(item.requiredPerm);
     if (item.requiredAnyPerm && item.requiredAnyPerm.length > 0) {
@@ -148,7 +151,11 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     }
     return true;
   };
-  const visibleNavItems = NAV_ITEMS.filter(isNavItemAllowed);
+  const visibleNavItems = NAV_ITEMS.filter(isNavItemAllowed).map((item) =>
+    desktopMode && item.id === 'promotions'
+      ? { ...item, label: 'Promotions & Remises' }
+      : item
+  );
   const visibleMobileNavItems = MOBILE_BOTTOM_NAV.filter(isNavItemAllowed);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -245,10 +252,10 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   ) || [];
 
   useEffect(() => {
-    if (isOnline && activeTenantId) {
+    if (!desktopMode && isOnline && activeTenantId) {
       syncTenantApprovalInbox(activeTenantId);
     }
-  }, [isOnline, activeTenantId]);
+  }, [desktopMode, isOnline, activeTenantId]);
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
   const activeApprovalNotif = notifications.find(
@@ -432,7 +439,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                   {activeTenant?.name || 'POS_TECH'}
                 </div>
                 <div className="text-[10px] text-slate-500 mt-0.5 whitespace-nowrap">
-                  POS_TECH · SaaS ERP
+                  {desktopMode ? 'POS_TECH · Édition Bureau' : 'POS_TECH · SaaS ERP'}
                 </div>
               </div>
             )}
@@ -483,49 +490,72 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
           })}
         </nav>
 
-        {/* Ultra-compact Footer: Active Plan Icon + Strict Super Admin Icon */}
+        {/* Ultra-compact Footer: Local Disk badge in Desktop, or Active Plan + Strict Super Admin in SaaS */}
         <div
           className={`shrink-0 border-t border-slate-200/80 ${
             collapsed ? 'p-2 flex flex-col items-center gap-2' : 'px-3 py-2.5 flex items-center justify-between gap-2'
           }`}
         >
-          <button
-            type="button"
-            onClick={() => {
-              if (hasPermission('settings.manage')) {
-                onNavigate('settings');
-              } else {
-                showToast(planMeta.fullLabel, 'Abonnement géré par l’administrateur de l’entreprise.', 'info');
-              }
-              setMobileMenuOpen(false);
-            }}
-            title={`${planMeta.fullLabel} — Ouvrir les paramètres`}
-            aria-label={planMeta.fullLabel}
-            className={`border transition-colors flex items-center justify-center ${planMeta.badgeClass} ${
-              collapsed
-                ? 'w-10 h-9 rounded-xl'
-                : 'flex-1 h-9 px-2.5 rounded-xl gap-2 text-xs font-bold min-w-0'
-            }`}
-          >
-            <PlanIcon className="w-4 h-4 shrink-0" />
-            {!collapsed && <span className="truncate">{planMeta.label}</span>}
-          </button>
-
-          {isPlatformOwner && (
+          {desktopMode ? (
             <button
               type="button"
               onClick={() => {
-                onOpenSaasAdmin();
+                if (hasPermission('settings.manage')) {
+                  onNavigate('settings');
+                }
                 setMobileMenuOpen(false);
               }}
-              title="Console Super Admin (/super-admin)"
-              aria-label="Console Super Admin"
-              className={`rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700 hover:bg-amber-500 hover:text-white transition-colors flex items-center justify-center shrink-0 ${
-                collapsed ? 'w-10 h-9' : 'w-9 h-9'
+              title="Base de données locale enregistrée sur votre disque dur"
+              className={`border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 transition-colors flex items-center justify-center ${
+                collapsed
+                  ? 'w-10 h-9 rounded-xl'
+                  : 'flex-1 h-9 px-2.5 rounded-xl gap-2 text-xs font-bold min-w-0'
               }`}
             >
-              <ShieldCheck className="w-4 h-4" />
+              <HardDrive className="w-4 h-4 shrink-0" />
+              {!collapsed && <span className="truncate">Disque Local</span>}
             </button>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  if (hasPermission('settings.manage')) {
+                    onNavigate('settings');
+                  } else {
+                    showToast(planMeta.fullLabel, 'Abonnement géré par l’administrateur de l’entreprise.', 'info');
+                  }
+                  setMobileMenuOpen(false);
+                }}
+                title={`${planMeta.fullLabel} — Ouvrir les paramètres`}
+                aria-label={planMeta.fullLabel}
+                className={`border transition-colors flex items-center justify-center ${planMeta.badgeClass} ${
+                  collapsed
+                    ? 'w-10 h-9 rounded-xl'
+                    : 'flex-1 h-9 px-2.5 rounded-xl gap-2 text-xs font-bold min-w-0'
+                }`}
+              >
+                <PlanIcon className="w-4 h-4 shrink-0" />
+                {!collapsed && <span className="truncate">{planMeta.label}</span>}
+              </button>
+
+              {isPlatformOwner && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenSaasAdmin();
+                    setMobileMenuOpen(false);
+                  }}
+                  title="Console Super Admin (/super-admin)"
+                  aria-label="Console Super Admin"
+                  className={`rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700 hover:bg-amber-500 hover:text-white transition-colors flex items-center justify-center shrink-0 ${
+                    collapsed ? 'w-10 h-9' : 'w-9 h-9'
+                  }`}
+                >
+                  <ShieldCheck className="w-4 h-4" />
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -575,93 +605,110 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
               <Menu className="w-5 h-5" />
             </button>
 
-            {/* Tenant Selector */}
-            <div ref={tenantMenuRef} className="relative min-w-0 flex-initial max-w-[155px] sm:max-w-[195px] 2xl:max-w-[225px]">
-              <button
-                onClick={() => {
-                  setTenantMenuOpen((v) => !v);
-                  setNotifMenuOpen(false);
-                  setProfileMenuOpen(false);
-                }}
-                title="Changer d'entreprise ou en créer une nouvelle"
-                className="w-full min-w-0 flex items-center justify-between gap-1.5 sm:gap-2 bg-slate-50 hover:bg-slate-100 border border-slate-200/90 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold text-[#071F49] transition-colors"
-              >
-                <span className="flex items-center gap-2 min-w-0 flex-1">
-                  <span className="w-6 h-6 rounded-lg bg-[#0875F9]/10 text-[#0875F9] flex items-center justify-center shrink-0 overflow-hidden">
-                    {activeTenant?.logo_url ? (
-                      <img
-                        src={activeTenant.logo_url}
-                        alt={activeTenant.name}
-                        className="w-full h-full object-contain"
-                      />
-                    ) : (
-                      <Store className="w-3.5 h-3.5" />
-                    )}
-                  </span>
-                  <span className="truncate text-left">{activeTenant?.name || 'Entreprise'}</span>
+            {/* Tenant Selector (static company badge in Desktop, switcher in SaaS) */}
+            {desktopMode ? (
+              <div className="min-w-0 flex-initial max-w-[180px] sm:max-w-[230px] flex items-center gap-2 bg-slate-50 border border-slate-200/90 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold text-[#071F49]">
+                <span className="w-6 h-6 rounded-lg bg-[#0875F9]/10 text-[#0875F9] flex items-center justify-center shrink-0 overflow-hidden">
+                  {activeTenant?.logo_url ? (
+                    <img
+                      src={activeTenant.logo_url}
+                      alt={activeTenant.name}
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <Store className="w-3.5 h-3.5" />
+                  )}
                 </span>
-                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
-              </button>
+                <span className="truncate text-left">{activeTenant?.name || 'Mon Commerce'}</span>
+              </div>
+            ) : (
+              <div ref={tenantMenuRef} className="relative min-w-0 flex-initial max-w-[155px] sm:max-w-[195px] 2xl:max-w-[225px]">
+                <button
+                  onClick={() => {
+                    setTenantMenuOpen((v) => !v);
+                    setNotifMenuOpen(false);
+                    setProfileMenuOpen(false);
+                  }}
+                  title="Changer d'entreprise ou en créer une nouvelle"
+                  className="w-full min-w-0 flex items-center justify-between gap-1.5 sm:gap-2 bg-slate-50 hover:bg-slate-100 border border-slate-200/90 rounded-xl px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-semibold text-[#071F49] transition-colors"
+                >
+                  <span className="flex items-center gap-2 min-w-0 flex-1">
+                    <span className="w-6 h-6 rounded-lg bg-[#0875F9]/10 text-[#0875F9] flex items-center justify-center shrink-0 overflow-hidden">
+                      {activeTenant?.logo_url ? (
+                        <img
+                          src={activeTenant.logo_url}
+                          alt={activeTenant.name}
+                          className="w-full h-full object-contain"
+                        />
+                      ) : (
+                        <Store className="w-3.5 h-3.5" />
+                      )}
+                    </span>
+                    <span className="truncate text-left">{activeTenant?.name || 'Entreprise'}</span>
+                  </span>
+                  <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                </button>
 
-              {tenantMenuOpen && (
-                <div className="absolute left-0 mt-2 w-[min(18rem,calc(100vw-1.5rem))] bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-40">
-                  <div className="px-3.5 py-1.5 text-[11px] font-semibold text-slate-400">
-                    Entreprises (Isolation Multi-Tenant)
-                  </div>
-                  {tenants.map((t) => (
-                    <button
-                      key={t.id}
-                      title={`Basculer vers l'entreprise ${t.name}`}
-                      onClick={() => {
-                        if (t.status === 'suspended') {
-                          showToast('Compte suspendu', "Cette entreprise est actuellement suspendue par l'administration SaaS.", 'error');
-                          return;
-                        }
-                        switchTenant(t.id);
-                        setTenantMenuOpen(false);
-                        showToast('Entreprise active', `Données basculées sur ${t.name}`, 'info');
-                      }}
-                      className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left hover:bg-slate-50 transition-colors"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="w-7 h-7 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0 overflow-hidden">
-                          {t.logo_url ? (
-                            <img src={t.logo_url} alt={t.name} className="w-full h-full object-contain" />
-                          ) : (
-                            <Store className="w-3.5 h-3.5 text-[#0875F9]" />
-                          )}
-                        </span>
-                        <div className="min-w-0">
-                          <p className="text-sm font-semibold text-[#071F49] truncate">{t.name}</p>
-                          <p className="text-[11px] text-slate-500 truncate">
-                            {t.business_type} · {t.city}
-                          </p>
+                {tenantMenuOpen && (
+                  <div className="absolute left-0 mt-2 w-[min(18rem,calc(100vw-1.5rem))] bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-40">
+                    <div className="px-3.5 py-1.5 text-[11px] font-semibold text-slate-400">
+                      Entreprises (Isolation Multi-Tenant)
+                    </div>
+                    {tenants.map((t) => (
+                      <button
+                        key={t.id}
+                        title={`Basculer vers l'entreprise ${t.name}`}
+                        onClick={() => {
+                          if (t.status === 'suspended') {
+                            showToast('Compte suspendu', "Cette entreprise est actuellement suspendue par l'administration SaaS.", 'error');
+                            return;
+                          }
+                          switchTenant(t.id);
+                          setTenantMenuOpen(false);
+                          showToast('Entreprise active', `Données basculées sur ${t.name}`, 'info');
+                        }}
+                        className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 text-left hover:bg-slate-50 transition-colors"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-7 h-7 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0 overflow-hidden">
+                            {t.logo_url ? (
+                              <img src={t.logo_url} alt={t.name} className="w-full h-full object-contain" />
+                            ) : (
+                              <Store className="w-3.5 h-3.5 text-[#0875F9]" />
+                            )}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-[#071F49] truncate">{t.name}</p>
+                            <p className="text-[11px] text-slate-500 truncate">
+                              {t.business_type} · {t.city}
+                            </p>
+                          </div>
                         </div>
-                      </div>
-                      {t.id === activeTenantId ? (
-                        <Check className="w-4 h-4 text-[#0875F9] shrink-0" />
-                      ) : t.status === 'suspended' ? (
-                        <span className="text-[10px] font-semibold text-red-600">Suspendu</span>
-                      ) : null}
-                    </button>
-                  ))}
-                  <div className="border-t border-slate-100 mt-1 pt-1 px-2">
-                    <button
-                      title="Créer une nouvelle entreprise isolée"
-                      onClick={() => {
-                        setCompanyError(null);
-                        setTenantMenuOpen(false);
-                        setCreateTenantOpen(true);
-                      }}
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-bold text-[#0875F9] hover:bg-blue-50 transition-colors"
-                    >
-                      <Plus className="w-4 h-4" />
-                      Créer une nouvelle entreprise
-                    </button>
+                        {t.id === activeTenantId ? (
+                          <Check className="w-4 h-4 text-[#0875F9] shrink-0" />
+                        ) : t.status === 'suspended' ? (
+                          <span className="text-[10px] font-semibold text-red-600">Suspendu</span>
+                        ) : null}
+                      </button>
+                    ))}
+                    <div className="border-t border-slate-100 mt-1 pt-1 px-2">
+                      <button
+                        title="Créer une nouvelle entreprise isolée"
+                        onClick={() => {
+                          setCompanyError(null);
+                          setTenantMenuOpen(false);
+                          setCreateTenantOpen(true);
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-bold text-[#0875F9] hover:bg-blue-50 transition-colors"
+                      >
+                        <Plus className="w-4 h-4" />
+                        Créer une nouvelle entreprise
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
-            </div>
+                )}
+              </div>
+            )}
 
             {/* Active Store / Succursale Selector */}
             {stores.length > 0 && (
@@ -688,71 +735,83 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
               </div>
             )}
 
-            {/* Online / Offline Status + Test Toggle */}
-            <button
-              onClick={() => {
-                const next = !simulatedOffline;
-                setSimulatedOffline(next);
-                showToast(
-                  next ? 'Mode Hors Ligne activé' : 'Connexion rétablie',
-                  next
-                    ? 'Les ventes seront enregistrées localement dans IndexedDB.'
-                    : 'Synchronisation automatique en cours...',
-                  next ? 'warning' : 'success'
-                );
-              }}
-              title="Cliquer pour tester le mode hors ligne / en ligne"
-              className={`hidden sm:flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
-                isOnline
-                  ? 'bg-emerald-50/70 border-emerald-200 text-emerald-700 hover:bg-emerald-100/70'
-                  : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
-              }`}
-            >
-              {isOnline ? (
-                <>
-                  <span className="w-2 h-2 rounded-full bg-[#10B981] shrink-0" />
-                  <span className="hidden xl:inline">En ligne</span>
-                </>
-              ) : (
-                <>
-                  <WifiOff className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                  <span className="hidden xl:inline">Hors ligne ({pendingSyncCount})</span>
-                </>
-              )}
-            </button>
+            {/* Online / Offline Status + Test Toggle (Local Disk status in Desktop) */}
+            {desktopMode ? (
+              <div
+                title="Vos données sont sauvegardées automatiquement sur le disque dur de cet ordinateur"
+                className="hidden sm:flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold border bg-emerald-50/70 border-emerald-200 text-emerald-700 whitespace-nowrap shrink-0"
+              >
+                <HardDrive className="w-3.5 h-3.5 shrink-0" />
+                <span className="hidden xl:inline">Disque local actif</span>
+              </div>
+            ) : (
+              <button
+                onClick={() => {
+                  const next = !simulatedOffline;
+                  setSimulatedOffline(next);
+                  showToast(
+                    next ? 'Mode Hors Ligne activé' : 'Connexion rétablie',
+                    next
+                      ? 'Les ventes seront enregistrées localement dans IndexedDB.'
+                      : 'Synchronisation automatique en cours...',
+                    next ? 'warning' : 'success'
+                  );
+                }}
+                title="Cliquer pour tester le mode hors ligne / en ligne"
+                className={`hidden sm:flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                  isOnline
+                    ? 'bg-emerald-50/70 border-emerald-200 text-emerald-700 hover:bg-emerald-100/70'
+                    : 'bg-amber-50 border-amber-300 text-amber-800 hover:bg-amber-100'
+                }`}
+              >
+                {isOnline ? (
+                  <>
+                    <span className="w-2 h-2 rounded-full bg-[#10B981] shrink-0" />
+                    <span className="hidden xl:inline">En ligne</span>
+                  </>
+                ) : (
+                  <>
+                    <WifiOff className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                    <span className="hidden xl:inline">Hors ligne ({pendingSyncCount})</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {/* Sync Status Button */}
-            <button
-              onClick={handleManualSync}
-              className="hidden lg:flex items-center gap-1.5 px-2 py-1.5 rounded-xl text-xs font-medium text-slate-600 hover:text-[#0875F9] hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-              title={
-                isSyncing
-                  ? 'Synchronisation en cours...'
-                  : pendingSyncCount > 0
-                    ? `${pendingSyncCount} à synchroniser`
-                    : `Synchronisé ${formatRelativeTime(lastSyncAt)}`
-              }
-            >
-              <RefreshCw
-                className={`w-4 h-4 text-[#0875F9] shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
-              />
-              <span className="hidden 2xl:inline">
-                {isSyncing
-                  ? 'Synchronisation...'
-                  : pendingSyncCount > 0
-                    ? `${pendingSyncCount} à synchroniser`
-                    : `Synchronisé ${formatRelativeTime(lastSyncAt)}`}
-              </span>
-              <span className="2xl:hidden">
-                {isSyncing
-                  ? 'Sync...'
-                  : pendingSyncCount > 0
-                    ? `${pendingSyncCount} en attente`
-                    : 'Sync'}
-              </span>
-            </button>
+            {!desktopMode && (
+              <button
+                onClick={handleManualSync}
+                className="hidden lg:flex items-center gap-1.5 px-2 py-1.5 rounded-xl text-xs font-medium text-slate-600 hover:text-[#0875F9] hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                title={
+                  isSyncing
+                    ? 'Synchronisation en cours...'
+                    : pendingSyncCount > 0
+                      ? `${pendingSyncCount} à synchroniser`
+                      : `Synchronisé ${formatRelativeTime(lastSyncAt)}`
+                }
+              >
+                <RefreshCw
+                  className={`w-4 h-4 text-[#0875F9] shrink-0 ${isSyncing ? 'animate-spin' : ''}`}
+                />
+                <span className="hidden 2xl:inline">
+                  {isSyncing
+                    ? 'Synchronisation...'
+                    : pendingSyncCount > 0
+                      ? `${pendingSyncCount} à synchroniser`
+                      : `Synchronisé ${formatRelativeTime(lastSyncAt)}`}
+                </span>
+                <span className="2xl:hidden">
+                  {isSyncing
+                    ? 'Sync...'
+                    : pendingSyncCount > 0
+                      ? `${pendingSyncCount} en attente`
+                      : 'Sync'}
+                </span>
+              </button>
+            )}
 
             {/* Terminal PIN Lock / Switch Cashier */}
             {settings?.pos_pin_lock_enabled !== false && (
@@ -767,7 +826,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
               </button>
             )}
 
-            <PWAInstallButton />
+            {!desktopMode && <PWAInstallButton />}
 
             {/* Notifications */}
             <div ref={notifMenuRef} className="relative">
@@ -926,18 +985,20 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                       <UserCircle2 className="w-4 h-4 text-[#0875F9]" />
                       Mon Profil &amp; Photo
                     </button>
-                    <button
-                      onClick={() => {
-                        setProfileMenuOpen(false);
-                        navigateTo('/');
-                      }}
-                      title="Visiter la page d'accueil publique POS_TECH"
-                      className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-semibold text-[#071F49] hover:bg-slate-50"
-                    >
-                      <Globe className="w-4 h-4 text-[#0875F9]" />
-                      Accueil public POS_TECH
-                    </button>
-                    {isPlatformOwner && (
+                    {!desktopMode && (
+                      <button
+                        onClick={() => {
+                          setProfileMenuOpen(false);
+                          navigateTo('/');
+                        }}
+                        title="Visiter la page d'accueil publique POS_TECH"
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-xs font-semibold text-[#071F49] hover:bg-slate-50"
+                      >
+                        <Globe className="w-4 h-4 text-[#0875F9]" />
+                        Accueil public POS_TECH
+                      </button>
+                    )}
+                    {!desktopMode && isPlatformOwner && (
                       <button
                         onClick={() => {
                           setProfileMenuOpen(false);
@@ -969,7 +1030,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
         </header>
 
         {/* Active Approval Confirmation Banner */}
-        {activeApprovalNotif && !isPlatformOwner && (
+        {!desktopMode && activeApprovalNotif && !isPlatformOwner && (
           <div className="bg-emerald-600 text-white px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs border-b border-emerald-700/40">
             <div className="flex items-center gap-2 min-w-0">
               <CheckCircle2 className="w-4 h-4 text-emerald-100 shrink-0" />
@@ -991,7 +1052,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
         )}
 
         {/* 7-Day Free Trial Status Banner */}
-        {trialStatus.isTrial && !trialStatus.isExpired && !isPlatformOwner && (
+        {!desktopMode && trialStatus.isTrial && !trialStatus.isExpired && !isPlatformOwner && (
           <div className="bg-[#071B3B] text-white px-4 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs border-b border-white/10">
             <div className="flex items-center gap-2">
               <Clock className="w-4 h-4 text-[#38BDF8] shrink-0" />
@@ -1016,7 +1077,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
         {/* Page Viewport or Locked Expired Trial Screen */}
         <main className="flex-1 p-3 sm:p-4 lg:p-6 pb-24 lg:pb-6 overflow-x-hidden">
-          {trialStatus.isExpired && !isPlatformOwner ? (
+          {!desktopMode && trialStatus.isExpired && !isPlatformOwner ? (
             <div className="max-w-xl mx-auto my-10 bg-white rounded-3xl border border-slate-200 p-8 text-center shadow-sm space-y-5">
               <div className="w-14 h-14 rounded-2xl bg-red-50 text-[#EF4444] flex items-center justify-center mx-auto">
                 <Lock className="w-7 h-7" />
@@ -1238,7 +1299,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
         onConfirm={async () => {
           setConfirmLogoutOpen(false);
           await signOut('manual');
-          navigateTo('/');
+          navigateTo(desktopMode ? '/connexion' : '/');
         }}
         title="Confirmer la déconnexion"
         message="Souhaitez-vous vraiment fermer votre session actuelle ?"

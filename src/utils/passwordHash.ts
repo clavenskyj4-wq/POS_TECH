@@ -55,18 +55,29 @@ export async function hashPasswordSecure(password: string): Promise<string> {
     throw new Error('Le mot de passe doit contenir au moins 6 caractères.');
   }
 
-  try {
-    const res = await fetch('/api/auth/hash-password', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password: trimmed }),
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { hash?: string };
-      if (data.hash) return data.hash;
+  if (typeof window !== 'undefined' && window.posTechDesktop?.hashPassword) {
+    try {
+      const desktopHash = await window.posTechDesktop.hashPassword(trimmed);
+      if (desktopHash) return desktopHash;
+    } catch {
+      // Fallback below
     }
-  } catch {
-    // Offline fallback below
+  }
+
+  if (typeof window === 'undefined' || window.location.protocol !== 'file:') {
+    try {
+      const res = await fetch('/api/auth/hash-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: trimmed }),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { hash?: string };
+        if (data.hash) return data.hash;
+      }
+    } catch {
+      // Offline fallback below
+    }
   }
 
   return hashWithWebCryptoPbkdf2(trimmed);
@@ -80,18 +91,27 @@ export async function verifyPasswordSecure(
   const trimmed = password.trim();
 
   if (storedHash.startsWith('scrypt$')) {
-    try {
-      const res = await fetch('/api/auth/verify-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password: trimmed, hash: storedHash }),
-      });
-      if (res.ok) {
-        const data = (await res.json()) as { valid?: boolean };
-        return Boolean(data.valid);
+    if (typeof window !== 'undefined' && window.posTechDesktop?.verifyPassword) {
+      try {
+        return await window.posTechDesktop.verifyPassword(trimmed, storedHash);
+      } catch {
+        return false;
       }
-    } catch {
-      return false;
+    }
+    if (typeof window === 'undefined' || window.location.protocol !== 'file:') {
+      try {
+        const res = await fetch('/api/auth/verify-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: trimmed, hash: storedHash }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as { valid?: boolean };
+          return Boolean(data.valid);
+        }
+      } catch {
+        return false;
+      }
     }
     return false;
   }

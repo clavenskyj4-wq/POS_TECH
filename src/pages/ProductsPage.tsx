@@ -31,6 +31,7 @@ import { ProductImage } from '../components/common/ProductImage';
 import { BarcodeSvg } from '../components/common/BarcodeSvg';
 import { Modal } from '../components/common/Modal';
 import { ConfirmModal } from '../components/common/ConfirmModal';
+import { ProductImportModal } from '../components/products/ProductImportModal';
 import { enqueueSyncOperation } from '../sync/syncEngine';
 import { recordAuditEvent } from '../services/auditService';
 import { productSchema } from '../utils/validators';
@@ -75,6 +76,7 @@ const EMPTY_PRODUCT_FORM: ProductDraft['form'] = {
   min_stock_threshold: '10',
   unit: 'unité',
   expiration_date: '',
+  supplier_id: '',
   image_url: '',
   description: '',
 };
@@ -114,6 +116,7 @@ export const ProductsPage: React.FC = () => {
   const [labelShowExp, setLabelShowExp] = useState(false);
   const [labelShowCompany, setLabelShowCompany] = useState(true);
   const [labelBusy, setLabelBusy] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
 
   const products = useLiveQuery(
     () => db.products.where('tenant_id').equals(activeTenantId).toArray(),
@@ -125,6 +128,10 @@ export const ProductsPage: React.FC = () => {
   ) || [];
   const categories = useLiveQuery(
     () => db.categories.where('tenant_id').equals(activeTenantId).sortBy('sort_order'),
+    [activeTenantId]
+  ) || [];
+  const suppliers = useLiveQuery(
+    () => db.suppliers.where('tenant_id').equals(activeTenantId).toArray(),
     [activeTenantId]
   ) || [];
 
@@ -352,6 +359,7 @@ export const ProductsPage: React.FC = () => {
         min_stock_threshold: String(p.min_stock_threshold),
         unit: p.unit,
         expiration_date: p.expiration_date || '',
+        supplier_id: p.supplier_id || '',
         image_url: p.image_url || '',
         description: p.description || '',
       },
@@ -497,6 +505,10 @@ export const ProductsPage: React.FC = () => {
         }
       }
 
+      const selectedSupplier = parsed.data.supplier_id
+        ? suppliers.find((s) => s.id === parsed.data.supplier_id)
+        : undefined;
+
       const record: Product = {
         id,
         tenant_id: activeTenantId,
@@ -513,6 +525,8 @@ export const ProductsPage: React.FC = () => {
         min_stock_threshold: parsed.data.min_stock_threshold,
         unit: parsed.data.unit,
         expiration_date: parsed.data.expiration_date || undefined,
+        supplier_id: selectedSupplier?.id || undefined,
+        supplier_name: selectedSupplier?.name || undefined,
         is_active: true,
         created_at: editing ? editing.created_at : now,
         updated_at: now,
@@ -678,6 +692,17 @@ export const ProductsPage: React.FC = () => {
           </button>
           {canWrite && (
             <button
+              type="button"
+              onClick={() => setImportModalOpen(true)}
+              title="Télécharger le modèle Excel/CSV et importer des produits en masse (avec expiration & fournisseur)"
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-200 hover:border-[#0875F9] hover:bg-blue-50/40 text-[#071F49] text-xs font-bold shadow-xs"
+            >
+              <Upload className="w-4 h-4 text-[#10B981]" />
+              Importer (Excel / CSV)
+            </button>
+          )}
+          {canWrite && (
+            <button
               onClick={openCreate}
               title="Ouvrir le formulaire de création de produit"
               className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0875F9] hover:bg-[#0662D4] text-white text-xs font-bold shadow-xs"
@@ -824,7 +849,10 @@ export const ProductsPage: React.FC = () => {
                           <ProductImage src={p.image_url} visualKey={p.visual_key} alt={p.name} className="w-12 h-12 shrink-0" />
                           <div className="min-w-0">
                             <p className="font-bold text-[#071F49] truncate max-w-[180px]">{p.name}</p>
-                            <p className="text-[11px] text-slate-400">Unité : {p.unit}</p>
+                            <p className="text-[11px] text-slate-400 truncate max-w-[180px]">
+                              Unité : {p.unit}
+                              {p.supplier_name ? ` · ${p.supplier_name}` : ''}
+                            </p>
                           </div>
                         </div>
                       </td>
@@ -1142,6 +1170,24 @@ export const ProductsPage: React.FC = () => {
             </div>
 
             <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1">
+                Fournisseur principal (optionnel)
+              </label>
+              <select
+                value={form.supplier_id}
+                onChange={(e) => updateForm({ supplier_id: e.target.value })}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0875F9]"
+              >
+                <option value="">Aucun fournisseur sélectionné</option>
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-slate-600 mb-1">Description (optionnel)</label>
               <input
                 type="text"
@@ -1695,6 +1741,30 @@ export const ProductsPage: React.FC = () => {
           </div>
         </div>
       </Modal>
+
+      {/* Bulk Product Import Modal (Excel / CSV + Template) */}
+      <ProductImportModal
+        isOpen={importModalOpen}
+        onClose={() => setImportModalOpen(false)}
+        tenantId={activeTenantId}
+        userId={user?.id || ''}
+        userName={user?.full_name || 'Système'}
+        currency={currency}
+        dateFormat={settings?.date_format}
+        defaultMinThreshold={settings?.low_stock_default_threshold ?? 10}
+        categories={categories}
+        suppliers={suppliers}
+        existingProducts={products}
+        onCompleted={(summary) => {
+          const parts = [
+            `${summary.createdProducts} ajouté(s)`,
+            summary.updatedProducts > 0 ? `${summary.updatedProducts} mis à jour` : null,
+            summary.createdSuppliers > 0 ? `${summary.createdSuppliers} fournisseur(s) créé(s)` : null,
+            summary.createdCategories > 0 ? `${summary.createdCategories} catégorie(s) créée(s)` : null,
+          ].filter(Boolean);
+          showToast('Importation terminée', parts.join(' · '), 'success');
+        }}
+      />
 
       {/* Delete Confirmation */}
       <ConfirmModal

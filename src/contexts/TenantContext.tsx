@@ -23,6 +23,7 @@ import {
 import { generateSmartTenantAlerts } from '../services/smartAlertService';
 import { dispatchApprovalRequestNotificationAndEmail } from '../services/approvalEmailService';
 import { isPlatformSuperAdminEmail } from '../utils/superAdminAuth';
+import { isDesktopEdition } from '../desktop/desktopMode';
 import type { PublicPlanCode, Store, Subscription, Tenant, TenantSettings } from '../types/database';
 
 interface TenantContextValue {
@@ -85,9 +86,11 @@ export const TenantProvider: React.FC<{
     [activeUserId]
   );
 
-  const isPlatformOwner = Boolean(
-    activeProfile && isPlatformSuperAdminEmail(activeProfile.email)
-  );
+  const desktopMode = isDesktopEdition();
+
+  const isPlatformOwner =
+    !desktopMode &&
+    Boolean(activeProfile && isPlatformSuperAdminEmail(activeProfile.email));
 
   const myMemberships = useLiveQuery(
     async () => (activeUserId ? await db.tenantUsers.where('user_id').equals(activeUserId).toArray() : []),
@@ -209,14 +212,26 @@ export const TenantProvider: React.FC<{
     [resolvedTenantId]
   );
 
-  const trialStatus = evaluateTrialStatus(
-    activeTenant,
-    subscription,
-    isPlatformSuperAdminEmail(activeProfile?.email),
-    serverClockOffsetMs
-  );
+  const trialStatus: EvaluatedTrialStatus = desktopMode
+    ? {
+        isTrial: false,
+        isPendingApproval: false,
+        isExpired: false,
+        isSuspended: false,
+        daysRemaining: 3650,
+        hoursRemaining: 3650 * 24,
+        trialEndsAtIso: null,
+        clockTamperDetected: false,
+      }
+    : evaluateTrialStatus(
+        activeTenant,
+        subscription,
+        isPlatformSuperAdminEmail(activeProfile?.email),
+        serverClockOffsetMs
+      );
 
   const refreshTrialStatus = useCallback(async () => {
+    if (desktopMode) return;
     const supabase = getSupabaseClient();
     if (!supabase || !isOnline || !resolvedTenantId) return;
     const { data: sess } = await supabase.auth.getSession();
@@ -283,6 +298,7 @@ export const TenantProvider: React.FC<{
 
   // When authenticated with Supabase, automatically bind to the user's remote tenant if they have a membership
   useEffect(() => {
+    if (desktopMode) return;
     const supabase = getSupabaseClient();
     if (!supabase || !isOnline) return;
 
@@ -331,13 +347,14 @@ export const TenantProvider: React.FC<{
 
   // Auto-sync when connectivity returns or pending items exist while online
   useEffect(() => {
+    if (desktopMode) return;
     if (isOnline && pendingSyncCount > 0 && !isSyncing) {
       const timer = setTimeout(() => {
         triggerSync();
       }, 900);
       return () => clearTimeout(timer);
     }
-  }, [isOnline, pendingSyncCount, isSyncing, triggerSync]);
+  }, [desktopMode, isOnline, pendingSyncCount, isSyncing, triggerSync]);
 
   const createTenant = useCallback(
     async (input: {
@@ -355,10 +372,13 @@ export const TenantProvider: React.FC<{
       approvalNote?: string;
       blankWorkspace?: boolean;
     }) => {
+      if (desktopMode && allTenants && allTenants.length >= 1) {
+        throw new Error('Édition Bureau mono-entreprise : une seule entreprise est gérée sur ce poste.');
+      }
       const cleanEmail = (input.email || '').trim();
       if (!isValidEmail(cleanEmail)) {
         throw new Error(
-          "Une adresse e-mail valide est obligatoire pour démarrer l'essai gratuit de 7 jours."
+          "Une adresse e-mail valide est obligatoire pour créer l'entreprise."
         );
       }
 
@@ -733,7 +753,7 @@ export const TenantProvider: React.FC<{
         isSyncing,
         pendingSyncCount,
         lastSyncAt,
-        syncMode: isSupabaseConfigured() ? 'supabase' : 'local',
+        syncMode: !desktopMode && isSupabaseConfigured() ? 'supabase' : 'local',
         triggerSync,
       }}
     >

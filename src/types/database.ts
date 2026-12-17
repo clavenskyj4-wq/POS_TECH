@@ -248,6 +248,8 @@ export interface Product {
   min_stock_threshold: number;
   unit: string;
   expiration_date?: string;
+  supplier_id?: string;
+  supplier_name?: string;
   is_active: boolean;
   created_at: string;
   updated_at: string;

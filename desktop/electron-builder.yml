@@ -1,0 +1,41 @@
+appId: com.postech.desktop
+productName: POS_TECH
+copyright: Copyright © 2026 POS_TECH
+
+directories:
+  buildResources: build
+  output: dist-exe
+
+files:
+  - electron/**/*
+  - app-dist/**/*
+  - package.json
+
+asar: true
+
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+        - ia32
+  icon: build/icon.ico
+  artifactName: ${productName}_Setup_${version}.${ext}
+  requestedExecutionLevel: asInvoker
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  allowElevation: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: POS_TECH
+  menuCategory: POS_TECH
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  deleteAppDataOnUninstall: false
+  displayLanguageSelector: false
+  language: "1036"
+  runAfterFinish: true

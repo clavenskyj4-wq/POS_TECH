@@ -28,6 +28,7 @@ import {
   PenTool,
   Globe,
   Mail,
+  FolderOpen,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../offline/dexieDb';
@@ -62,6 +63,8 @@ import { RequiredMark, validateFormRequiredFields } from '../utils/formValidatio
 import { sanitizePhoneForStorage } from '../utils/countryCodes';
 import { isValidEmail } from '../utils/validators';
 import { navigateTo } from '../utils/router';
+import { getDesktopBridge, isDesktopEdition, type DesktopStorageInfo } from '../desktop/desktopMode';
+import { fetchDesktopStorageInfo, flushDesktopDiskNow } from '../desktop/desktopDiskBridge';
 import {
   computeMobileMoneyFee,
   DEFAULT_MOBILE_MONEY_FEES,
@@ -88,10 +91,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
   const { isPlatformOwner, hasPermission, supabaseEmail, supabaseUserId, signInWithSupabase, signUpWithSupabase, user } = useAuth();
   const { showToast } = useToast();
 
-  const [tab, setTab] = useState<SettingsTab>(initialTab);
+  const desktopMode = isDesktopEdition();
+  const [desktopInfo, setDesktopInfo] = useState<DesktopStorageInfo | null>(null);
+  const [tab, setTab] = useState<SettingsTab>(() =>
+    desktopMode && (initialTab === 'supabase' || initialTab === 'sync') ? 'company' : initialTab
+  );
   useEffect(() => {
-    setTab(initialTab);
-  }, [initialTab]);
+    if (desktopMode && (initialTab === 'supabase' || initialTab === 'sync')) {
+      setTab('company');
+    } else {
+      setTab(initialTab);
+    }
+  }, [desktopMode, initialTab]);
+
+  useEffect(() => {
+    if (desktopMode) {
+      fetchDesktopStorageInfo().then(setDesktopInfo);
+    }
+  }, [desktopMode]);
 
   const [confirmResetSupabase, setConfirmResetSupabase] = useState(false);
   const [confirmResetFees, setConfirmResetFees] = useState(false);
@@ -543,8 +560,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
             {[
               { id: 'company', label: 'Entreprise & Caisse', title: 'Configurer le profil commercial, logo, devise et tickets' },
               { id: 'mobile_money', label: 'MonCash / NatCash', title: 'Définir les frais dynamiques MonCash et NatCash' },
-              { id: 'supabase', label: 'Connexion Supabase', title: 'Configurer le projet PostgreSQL cloud et la session Supabase' },
-              { id: 'sync', label: 'Journal Synchro', title: 'Consulter la file et l’historique de synchronisation' },
+              ...(!desktopMode
+                ? [
+                    { id: 'supabase', label: 'Connexion Supabase', title: 'Configurer le projet PostgreSQL cloud et la session Supabase' },
+                    { id: 'sync', label: 'Journal Synchro', title: 'Consulter la file et l’historique de synchronisation' },
+                  ]
+                : []),
             ].map((t) => (
               <button
                 key={t.id}
@@ -559,7 +580,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
               </button>
             ))}
           </div>
-          {isPlatformOwner && hasPermission('saas.admin') && (
+          {!desktopMode && isPlatformOwner && hasPermission('saas.admin') && (
             <button
               type="button"
               onClick={() => navigateTo('/super-admin')}
@@ -1104,6 +1125,74 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
         </form>
       )}
 
+      {tab === 'company' && desktopMode && (
+        <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-4">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-50 text-[#10B981] flex items-center justify-center shrink-0">
+                <HardDrive className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <h2 className="text-sm font-extrabold text-[#071F49]">
+                  Base de données locale sur disque dur (Édition Bureau)
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Toutes vos opérations (produits, ventes, clients, fournisseurs, caisse et employés) sont enregistrées localement sur cet ordinateur.
+                </p>
+                {desktopInfo?.dbFilePath && (
+                  <p className="text-[11px] font-mono text-slate-600 break-all bg-slate-50 px-2.5 py-1.5 rounded-lg border border-slate-200">
+                    {desktopInfo.dbFilePath}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={async () => {
+                  const bridge = getDesktopBridge();
+                  if (!bridge) return;
+                  await bridge.openDataFolder();
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-xs font-bold text-[#071F49]"
+              >
+                <FolderOpen className="w-4 h-4 text-[#0875F9]" />
+                Ouvrir le dossier sur le disque
+              </button>
+              <button
+                type="button"
+                disabled={backupBusy}
+                onClick={async () => {
+                  const bridge = getDesktopBridge();
+                  if (!bridge) return;
+                  setBackupBusy(true);
+                  try {
+                    await flushDesktopDiskNow();
+                    const res = await bridge.createBackup(true);
+                    if (res.ok && res.filePath) {
+                      showToast(
+                        'Sauvegarde enregistrée',
+                        `Copie de sécurité créée : ${res.filePath}`,
+                        'success'
+                      );
+                    } else if (!res.canceled && res.error) {
+                      showToast('Erreur sauvegarde', res.error, 'error');
+                    }
+                  } finally {
+                    setBackupBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#071F49] hover:bg-[#0B2A63] text-white text-xs font-bold disabled:opacity-60"
+              >
+                <Download className="w-4 h-4" />
+                {backupBusy ? 'Sauvegarde...' : 'Créer une sauvegarde sur le disque'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {tab === 'mobile_money' && (
         <form onSubmit={handleSaveMobileMoneyFees} noValidate className="space-y-5">
           <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-5">
@@ -1424,7 +1513,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
         </form>
       )}
 
-      {tab === 'supabase' && (
+      {!desktopMode && tab === 'supabase' && (
         <div className="space-y-5">
           {/* 1. Configuration Projet */}
           <div className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-5">
@@ -1777,7 +1866,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
         </div>
       )}
 
-      {tab === 'sync' && (
+      {!desktopMode && tab === 'sync' && (
         <div className="space-y-4">
           {/* Backup Center & Diagnostic Summary */}
           <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
