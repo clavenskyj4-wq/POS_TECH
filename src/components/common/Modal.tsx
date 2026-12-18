@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { X } from 'lucide-react';
 
 interface ModalProps {
@@ -8,6 +8,7 @@ interface ModalProps {
   subtitle?: string;
   size?: 'sm' | 'md' | 'lg' | 'xl';
   closeOnBackdrop?: boolean;
+  zIndexClass?: string;
   children: React.ReactNode;
 }
 
@@ -18,12 +19,20 @@ export const Modal: React.FC<ModalProps> = ({
   subtitle,
   size = 'md',
   closeOnBackdrop = true,
+  zIndexClass = 'z-50',
   children,
 }) => {
+  const overlayRef = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && closeOnBackdrop) onClose();
+      if (e.key !== 'Escape' || !closeOnBackdrop) return;
+      const layers = document.querySelectorAll('[data-modal-layer="true"]');
+      const topLayer = layers[layers.length - 1];
+      if (!topLayer || topLayer === overlayRef.current) {
+        onClose();
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -40,16 +49,18 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
-      className="app-theme-scope fixed inset-0 z-50 flex items-center justify-center bg-[#071F49]/45 dark:bg-black/65 backdrop-blur-[2px] p-4 overflow-y-auto"
+      ref={overlayRef}
+      data-modal-layer="true"
+      className={`app-theme-scope fixed inset-0 ${zIndexClass} flex items-center justify-center bg-[#071F49]/45 dark:bg-black/65 backdrop-blur-[2px] p-3 sm:p-4 overflow-y-auto`}
       onClick={() => {
         if (closeOnBackdrop) onClose();
       }}
     >
       <div
-        className={`w-full ${maxW} bg-white dark:bg-[#111B2E] rounded-2xl shadow-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden my-auto`}
+        className={`w-full ${maxW} max-h-[92dvh] flex flex-col bg-white dark:bg-[#111B2E] rounded-2xl shadow-2xl border border-slate-200/80 dark:border-slate-800 overflow-hidden my-auto`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-start justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-[#16233A]/90">
+        <div className="shrink-0 flex items-start justify-between px-6 py-4 border-b border-slate-100 dark:border-slate-800 bg-slate-50/60 dark:bg-[#16233A]/90">
           <div>
             <h3 className="text-lg font-bold text-[#071F49] dark:text-slate-100">{title}</h3>
             {subtitle && <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">{subtitle}</p>}
@@ -64,7 +75,7 @@ export const Modal: React.FC<ModalProps> = ({
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="p-6 max-h-[82vh] overflow-y-auto">{children}</div>
+        <div className="flex-1 min-h-0 p-6 pb-8 overflow-y-auto overscroll-contain">{children}</div>
       </div>
     </div>
   );

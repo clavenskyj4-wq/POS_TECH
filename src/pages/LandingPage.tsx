@@ -28,6 +28,7 @@ import {
   ShoppingCart,
   SlidersHorizontal,
   Smartphone,
+  Sparkles,
   Store,
   TrendingUp,
   Truck,
@@ -51,6 +52,11 @@ import {
   formatPlanPriceDisplay,
   syncPublicSaasPlansFromSupabase,
 } from '../utils/saasPlans';
+import {
+  getSavedIndependentTrialConfig,
+  syncIndependentTrialConfigFromSupabase,
+  type IndependentTrialConfig,
+} from '../utils/trialConfig';
 import {
   getSavedLandingLang,
   LANDING_TRANSLATIONS,
@@ -119,6 +125,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
   };
   const simFee = computeSimulatorFee();
 
+  const [trialConfig, setTrialConfig] = useState<IndependentTrialConfig>(() =>
+    getSavedIndependentTrialConfig()
+  );
+
   const storedPlans = useLiveQuery(
     () => db.saasPlans.orderBy('sort_order').toArray(),
     []
@@ -129,6 +139,15 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
 
   useEffect(() => {
     syncPublicSaasPlansFromSupabase();
+    syncIndependentTrialConfigFromSupabase().then(setTrialConfig);
+    const onTrialCfgChange = (e: Event) => {
+      const detail = (e as CustomEvent<IndependentTrialConfig>).detail;
+      if (detail) setTrialConfig(detail);
+    };
+    window.addEventListener('pos-tech-trial-config-changed', onTrialCfgChange);
+    return () => {
+      window.removeEventListener('pos-tech-trial-config-changed', onTrialCfgChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -295,7 +314,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => navigateTo('/inscription')}
+                  onClick={() =>
+                    navigateTo(
+                      trialConfig.enabled ? '/inscription?mode=trial' : '/inscription?plan=starter&mode=approval'
+                    )
+                  }
                   title={t.nav.createCompany}
                   className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0866E9] hover:bg-[#0754C4] text-white text-sm font-bold shadow-md shadow-[#0866E9]/25 transition-colors whitespace-nowrap shrink-0"
                 >
@@ -394,7 +417,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
                     type="button"
                     onClick={() => {
                       setMobileMenuOpen(false);
-                      navigateTo('/inscription');
+                      navigateTo(
+                        trialConfig.enabled
+                          ? '/inscription?mode=trial'
+                          : '/inscription?plan=starter&mode=approval'
+                      );
                     }}
                     title={t.nav.createCompany}
                     className="w-full py-3 rounded-xl bg-[#0866E9] text-white text-sm font-bold text-center"
@@ -440,15 +467,32 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
 
               {/* CTA Buttons */}
               <div className="flex flex-wrap gap-3 pt-1">
-                <button
-                  type="button"
-                  onClick={() => navigateTo('/inscription')}
-                  title={t.hero.ctaStart}
-                  className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-[#0866E9] hover:bg-[#0B73FF] text-white text-sm sm:text-base font-bold shadow-lg shadow-[#0866E9]/35 transition-all whitespace-nowrap shrink-0"
-                >
-                  {t.hero.ctaStart}
-                  <ArrowRight className="w-4 h-4" />
-                </button>
+                {trialConfig.enabled ? (
+                  <button
+                    type="button"
+                    onClick={() => navigateTo('/inscription?mode=trial')}
+                    title={`${trialConfig.title} (${trialConfig.trial_days} jours)`}
+                    className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-sm sm:text-base font-bold shadow-lg shadow-[#10B981]/35 transition-all whitespace-nowrap shrink-0"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>
+                      {lang === 'ht'
+                        ? `Esè gratis ${trialConfig.trial_days} jou`
+                        : `Essai gratuit ${trialConfig.trial_days} jours`}
+                    </span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => scrollToSection('tarifs', '/tarifs')}
+                    title={t.nav.pricing}
+                    className="inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-[#0866E9] hover:bg-[#0B73FF] text-white text-sm sm:text-base font-bold shadow-lg shadow-[#0866E9]/35 transition-all whitespace-nowrap shrink-0"
+                  >
+                    <span>{t.nav.pricing}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => scrollToSection('presentation', '/')}
@@ -1111,7 +1155,39 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
           </div>
         </section>
 
-        {/* SECTION J — TARIFS ET ABONNEMENTS */}
+        {/* SECTION J-BIS — BOUTON ESSAI GRATUIT INDÉPENDANT (HORS TARIFS) */}
+        {trialConfig.enabled && (
+          <section className="py-10 bg-[#F4F7FC] border-t border-slate-200/70">
+            <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+              <div className="rounded-3xl bg-[#071B3B] text-white p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 shadow-lg border border-emerald-400/30">
+                <div className="space-y-2 max-w-2xl">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#10B981]/20 text-[#34D399] text-[11px] font-extrabold uppercase">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {trialConfig.trial_days} {lang === 'ht' ? 'jou gratis' : 'jours gratuits'} · {t.pricing.trialBannerTitle}
+                  </span>
+                  <h3 className="text-xl sm:text-2xl font-extrabold">{trialConfig.title}</h3>
+                  <p className="text-xs sm:text-sm text-blue-100/90 leading-relaxed">
+                    {trialConfig.description}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('/inscription?mode=trial')}
+                  title={trialConfig.title}
+                  className="w-full md:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-sm font-extrabold whitespace-nowrap shrink-0 shadow-md shadow-[#10B981]/25 transition-colors"
+                >
+                  <Sparkles className="w-4 h-4 shrink-0" />
+                  <span>
+                    {t.pricing.trialBannerBtn} ({trialConfig.trial_days}j)
+                  </span>
+                  <ArrowRight className="w-4 h-4 shrink-0" />
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* SECTION J — TARIFS ET ABONNEMENTS (APPROBATION SUPER ADMIN) */}
         <section id="tarifs" className="py-20 bg-white border-y border-slate-200/70">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="max-w-3xl mx-auto text-center space-y-3">
@@ -1126,28 +1202,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
               </p>
             </div>
 
-            {/* 7-Day Free Trial Highlight Banner */}
-            <div className="mt-8 max-w-3xl mx-auto rounded-2xl bg-[#071B3B] text-white px-6 py-4 flex flex-col sm:flex-row items-center justify-between gap-4 shadow-md">
-              <div className="flex items-center gap-3 text-left">
-                <div className="w-10 h-10 rounded-xl bg-[#10B981]/20 text-[#34D399] flex items-center justify-center shrink-0">
-                  <Clock className="w-5 h-5" />
-                </div>
-                <div>
-                  <p className="text-sm font-extrabold">{t.pricing.trialBannerTitle}</p>
-                  <p className="text-xs text-blue-100/85 mt-0.5">{t.pricing.trialBannerSub}</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => navigateTo('/inscription')}
-                title={t.hero.ctaStart}
-                className="px-4 py-2.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-xs font-extrabold whitespace-nowrap shrink-0"
-              >
-                {t.hero.ctaStart}
-              </button>
-            </div>
-
-            <div className="mt-10 grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
+            <div className="mt-12 grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
               {plans.map((plan) => {
                 const priceView = formatPlanPriceDisplay(plan);
                 return (
@@ -1205,7 +1260,17 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
                             }`}
                           >
                             <Clock className="w-3 h-3" />
-                            Durée : {priceView.durationSummary}
+                            {t.pricing.durationLabel} {priceView.durationSummary}
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md ${
+                              plan.is_popular
+                                ? 'bg-amber-500/20 text-amber-300'
+                                : 'bg-amber-50 text-[#D97706]'
+                            }`}
+                          >
+                            <ShieldCheck className="w-3 h-3" />
+                            {t.pricing.approvalBadgeLabel}
                           </span>
                           {priceView.dailyRateText && (
                             <span className={plan.is_popular ? 'text-blue-200/80' : 'text-slate-500'}>
@@ -1246,19 +1311,23 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
                       </ul>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => navigateTo(`/inscription?plan=${plan.code}`)}
-                      title={`${t.pricing.choosePrefix} ${plan.name}`}
-                      className={`mt-8 w-full py-3.5 px-5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors ${
-                        plan.is_popular
-                          ? 'bg-[#0866E9] hover:bg-[#0B73FF] text-white'
-                          : 'bg-[#071B3B] hover:bg-[#0D2B5C] text-white'
-                      }`}
-                    >
-                      {t.pricing.choosePrefix} {plan.name}
-                      <ArrowRight className="w-4 h-4" />
-                    </button>
+                    <div className="mt-8">
+                      <button
+                        type="button"
+                        onClick={() => navigateTo(`/inscription?plan=${plan.code}&mode=approval`)}
+                        title={`${t.pricing.subscribeLabel} · ${plan.name}`}
+                        className={`w-full py-3.5 px-5 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 transition-colors ${
+                          plan.is_popular
+                            ? 'bg-[#0866E9] hover:bg-[#0B73FF] text-white'
+                            : 'bg-[#071B3B] hover:bg-[#0D2B5C] text-white'
+                        }`}
+                      >
+                        <span>
+                          {t.pricing.subscribeLabel} · {plan.name}
+                        </span>
+                        <ArrowRight className="w-4 h-4 shrink-0" />
+                      </button>
+                    </div>
                   </div>
                 );
               })}
@@ -1278,11 +1347,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
             <div className="flex flex-col sm:flex-row items-center justify-center gap-3.5 pt-2">
               <button
                 type="button"
-                onClick={() => navigateTo('/inscription')}
+                onClick={() =>
+                  navigateTo(
+                    trialConfig.enabled ? '/inscription?mode=trial' : '/inscription?plan=starter&mode=approval'
+                  )
+                }
                 title={t.cta.primary}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-3.5 rounded-xl bg-white text-[#071B3B] hover:bg-blue-50 text-sm sm:text-base font-extrabold shadow-lg transition-colors"
               >
-                {t.cta.primary}
+                {trialConfig.enabled
+                  ? lang === 'ht'
+                    ? `Kreye antrepriz mwen (${trialConfig.trial_days}j gratis)`
+                    : `Créer mon entreprise (${trialConfig.trial_days}j gratuits)`
+                  : t.nav.createCompany}
                 <ArrowRight className="w-4 h-4" />
               </button>
               <button

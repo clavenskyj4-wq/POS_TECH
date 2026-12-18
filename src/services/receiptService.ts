@@ -47,8 +47,8 @@ export async function exportThermalReceiptPdf(params: {
   const logoExtraHeight = logo ? 18 : 0;
   const qrExtraHeight = qrDataUrl ? 34 : 10;
   const estimatedHeightMm = Math.max(
-    165,
-    112 + logoExtraHeight + qrExtraHeight + items.length * 9 + payments.length * 6
+    185,
+    125 + logoExtraHeight + qrExtraHeight + items.length * 10 + payments.length * 6.5
   );
 
   const doc = new jsPDF({
@@ -78,80 +78,85 @@ export async function exportThermalReceiptPdf(params: {
 
   doc.setTextColor(0, 0, 0);
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(paperWidth === '58mm' ? 10 : 12);
+  doc.setFontSize(paperWidth === '58mm' ? 11 : 13);
   doc.text(tenant.name.toUpperCase(), centerX, y, { align: 'center', maxWidth: contentW });
-  y += 4.5;
+  y += 5;
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.5);
+  doc.setFontSize(8.5);
   if (tenant.address) {
     doc.text(`${tenant.address}${tenant.city ? ', ' + tenant.city : ''}`, centerX, y, {
       align: 'center',
       maxWidth: contentW,
     });
-    y += 3.5;
+    y += 4;
   }
   if (tenant.phone) {
     doc.text(`Tél : ${tenant.phone}`, centerX, y, { align: 'center' });
-    y += 3.5;
+    y += 4;
   }
   if (settings.receipt_header) {
+    doc.setFont('helvetica', 'bold');
     doc.text(settings.receipt_header, centerX, y, { align: 'center', maxWidth: contentW });
+    doc.setFont('helvetica', 'normal');
+    y += 4.5;
+  }
+
+  doc.setLineWidth(0.3);
+  doc.setLineDashPattern([1, 1], 0);
+  doc.line(margin, y, widthMm - margin, y);
+  y += 4.5;
+
+  doc.setFontSize(8.5);
+  doc.text(`N° Facture : ${sale.sale_number}`, margin, y);
+  y += 4;
+  doc.text(`Date : ${formatDateTime(sale.created_at, settings.date_format)}`, margin, y);
+  y += 4;
+  if (sale.store_name) {
+    doc.text(`Magasin : ${sale.store_name}`, margin, y);
+    y += 4;
+  }
+  doc.text(`Caissier : ${sale.cashier_name}`, margin, y);
+  y += 4;
+  if (sale.customer_name) {
+    doc.text(`Client : ${sale.customer_name}`, margin, y);
     y += 4;
   }
 
-  doc.setLineWidth(0.2);
-  doc.setLineDashPattern([1, 1], 0);
   doc.line(margin, y, widthMm - margin, y);
-  y += 4;
-
-  doc.setFontSize(7.5);
-  doc.text(`N° Facture : ${sale.sale_number}`, margin, y);
-  y += 3.5;
-  doc.text(`Date : ${formatDateTime(sale.created_at, settings.date_format)}`, margin, y);
-  y += 3.5;
-  if (sale.store_name) {
-    doc.text(`Magasin : ${sale.store_name}`, margin, y);
-    y += 3.5;
-  }
-  doc.text(`Caissier : ${sale.cashier_name}`, margin, y);
-  y += 3.5;
-  if (sale.customer_name) {
-    doc.text(`Client : ${sale.customer_name}`, margin, y);
-    y += 3.5;
-  }
-
-  doc.line(margin, y, widthMm - margin, y);
-  y += 4;
+  y += 4.5;
 
   doc.setFont('helvetica', 'bold');
   doc.text('Article', margin, y);
   doc.text('Total', widthMm - margin, y, { align: 'right' });
-  y += 3.5;
+  y += 4;
   doc.setFont('helvetica', 'normal');
 
   for (const item of items) {
     const lineTitle = `${item.product_name}`;
-    doc.text(lineTitle, margin, y, { maxWidth: contentW * 0.68 });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.text(lineTitle, margin, y, { maxWidth: contentW * 0.66 });
     const qtyDetail = `${item.quantity} x ${formatCurrency(item.unit_price, settings.currency)}`;
     const totalStr = formatCurrency(item.line_total, settings.currency);
     doc.text(totalStr, widthMm - margin, y, { align: 'right' });
-    y += 3.2;
-    doc.setFontSize(6.8);
+    y += 3.8;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.8);
     doc.text(qtyDetail, margin + 1.5, y);
-    doc.setFontSize(7.5);
-    y += 4;
+    doc.setFontSize(8.5);
+    y += 4.5;
   }
 
   doc.line(margin, y, widthMm - margin, y);
-  y += 4;
+  y += 4.5;
 
   const drawRow = (label: string, val: string, bold = false) => {
     doc.setFont('helvetica', bold ? 'bold' : 'normal');
-    doc.setFontSize(bold ? (paperWidth === '58mm' ? 9 : 10) : 7.5);
+    doc.setFontSize(bold ? (paperWidth === '58mm' ? 10 : 11) : 8.5);
     doc.text(label, margin, y);
     doc.text(val, widthMm - margin, y, { align: 'right' });
-    y += bold ? 5 : 3.8;
+    y += bold ? 5.5 : 4.2;
   };
 
   drawRow('Sous-total', formatCurrency(sale.subtotal, settings.currency));
@@ -211,15 +216,16 @@ export async function exportThermalReceiptPdf(params: {
   }
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(6.8);
+  doc.setFontSize(7.8);
   doc.text(`Sceau sécurité : ${secBundle.signatureCode}`, centerX, y, { align: 'center' });
-  y += 3;
+  y += 3.5;
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(6.2);
-  doc.text("Scannez le QR pour vérifier l'authenticité", centerX, y, { align: 'center', maxWidth: contentW });
-  y += 4;
-
   doc.setFontSize(7.2);
+  doc.text("Scannez le QR pour vérifier l'authenticité", centerX, y, { align: 'center', maxWidth: contentW });
+  y += 4.5;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.2);
   doc.text(settings.receipt_footer || 'Merci de votre visite !', centerX, y, {
     align: 'center',
     maxWidth: contentW,

@@ -28,11 +28,14 @@ import {
   XCircle,
   Clock,
   Users,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../offline/dexieDb';
 import { useAuth } from '../contexts/AuthContext';
 import { useTenant } from '../contexts/TenantContext';
+import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
 import { getSupabaseClient, isSupabaseConfigured } from '../database/supabaseClient';
 import { ConfirmModal } from '../components/common/ConfirmModal';
@@ -49,6 +52,11 @@ import {
   syncPublicSaasPlansFromSupabase,
   upsertSaasPlan,
 } from '../utils/saasPlans';
+import {
+  getSavedIndependentTrialConfig,
+  syncIndependentTrialConfigFromSupabase,
+  upsertIndependentTrialConfig,
+} from '../utils/trialConfig';
 import { evaluateTrialStatus } from '../utils/trialSecurity';
 import { purgeNonClavensRemoteAndLocal, syncRemoteTenantsAndAuth } from '../sync/syncEngine';
 import { formatCurrency, formatDate } from '../utils/formatters';
@@ -101,6 +109,7 @@ export const SuperAdminPage: React.FC = () => {
   const [busyTenantId, setBusyTenantId] = useState<string | null>(null);
   const [busyProfileId, setBusyProfileId] = useState<string | null>(null);
   const [syncingAll, setSyncingAll] = useState(false);
+  const { isDark, toggleTheme } = useTheme();
 
   const [confirmLogout, setConfirmLogout] = useState(false);
   const [confirmPurgeDemo, setConfirmPurgeDemo] = useState(false);
@@ -189,8 +198,33 @@ export const SuperAdminPage: React.FC = () => {
   const [editingPlanFeaturesStr, setEditingPlanFeaturesStr] = useState('');
   const [planError, setPlanError] = useState<string | null>(null);
 
+  const initialIndTrial = getSavedIndependentTrialConfig();
+  const [indTrialEnabled, setIndTrialEnabled] = useState(initialIndTrial.enabled);
+  const [indTrialDaysStr, setIndTrialDaysStr] = useState(String(initialIndTrial.trial_days));
+  const [indTrialUsersStr, setIndTrialUsersStr] = useState(
+    initialIndTrial.max_users === null ? '' : String(initialIndTrial.max_users)
+  );
+  const [indTrialProductsStr, setIndTrialProductsStr] = useState(
+    initialIndTrial.max_products === null ? '' : String(initialIndTrial.max_products)
+  );
+  const [indTrialStoresStr, setIndTrialStoresStr] = useState(
+    initialIndTrial.max_stores === null ? '' : String(initialIndTrial.max_stores)
+  );
+  const [indTrialTitle, setIndTrialTitle] = useState(initialIndTrial.title);
+  const [indTrialDescription, setIndTrialDescription] = useState(initialIndTrial.description);
+  const [savingTrialConfig, setSavingTrialConfig] = useState(false);
+
   useEffect(() => {
     syncPublicSaasPlansFromSupabase();
+    syncIndependentTrialConfigFromSupabase().then((cfg) => {
+      setIndTrialEnabled(cfg.enabled);
+      setIndTrialDaysStr(String(cfg.trial_days));
+      setIndTrialUsersStr(cfg.max_users === null ? '' : String(cfg.max_users));
+      setIndTrialProductsStr(cfg.max_products === null ? '' : String(cfg.max_products));
+      setIndTrialStoresStr(cfg.max_stores === null ? '' : String(cfg.max_stores));
+      setIndTrialTitle(cfg.title);
+      setIndTrialDescription(cfg.description);
+    });
     if (isOnline) {
       syncRemoteTenantsAndAuth();
       syncSaasInvoicesFromSupabase();
@@ -199,10 +233,11 @@ export const SuperAdminPage: React.FC = () => {
   }, [isOnline]);
 
   const tenantRows = useMemo(() => {
+    const activeTrialDays = Math.max(1, Math.min(90, Math.round(parseFloat(indTrialDaysStr) || 7)));
     return tenants.map((t) => {
       const sub = subscriptions.find((s) => s.tenant_id === t.id) || null;
       const planDef = sub ? saasPlans.find((p) => p.code === sub.plan) : undefined;
-      const evalTrial = evaluateTrialStatus(t, sub, false);
+      const evalTrial = evaluateTrialStatus(t, sub, false, 0, activeTrialDays);
       const tenantSalesCount = sales.filter((s) => s.tenant_id === t.id).length;
       const storesCount = stores.filter((st) => st.tenant_id === t.id).length;
       const usersCount = tenantUsers.filter((tu) => tu.tenant_id === t.id && tu.is_active).length;
@@ -223,7 +258,7 @@ export const SuperAdminPage: React.FC = () => {
         maxProducts,
       };
     });
-  }, [tenants, subscriptions, saasPlans, sales, stores, tenantUsers, products]);
+  }, [tenants, subscriptions, saasPlans, sales, stores, tenantUsers, products, indTrialDaysStr]);
 
   const filteredTenants = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -731,9 +766,47 @@ export const SuperAdminPage: React.FC = () => {
     } else {
       showToast(
         'Formule SaaS mise à jour',
-        `Les tarifs et la durée (${computedDurationDays} j) de « ${editingPlan.name} » ont été actualisés.`,
+        `Les tarifs et la durée (${computedDurationDays} j) de « ${editingPlan.name} » ont été actualisés (approbation Super Admin requise).`,
         'success'
       );
+    }
+  };
+
+  const handleSaveIndependentTrial = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setSavingTrialConfig(true);
+    try {
+      const days = Math.max(1, Math.min(90, Math.round(parseFloat(indTrialDaysStr) || 7)));
+      const maxUsers = indTrialUsersStr.trim() === '' ? null : Math.max(1, parseInt(indTrialUsersStr, 10) || 1);
+      const maxProducts =
+        indTrialProductsStr.trim() === '' ? null : Math.max(1, parseInt(indTrialProductsStr, 10) || 1);
+      const maxStores =
+        indTrialStoresStr.trim() === '' ? null : Math.max(1, parseInt(indTrialStoresStr, 10) || 1);
+      const res = await upsertIndependentTrialConfig({
+        enabled: indTrialEnabled,
+        trial_days: days,
+        max_users: maxUsers,
+        max_products: maxProducts,
+        max_stores: maxStores,
+        title: indTrialTitle.trim() || 'Essai gratuit indépendant',
+        description:
+          indTrialDescription.trim() ||
+          'Testez POS_TECH gratuitement dans un espace complet et isolé, indépendamment des formules tarifaires.',
+      });
+      setIndTrialDaysStr(String(res.config.trial_days));
+      if (res.remoteError) {
+        showToast('Essai enregistré en local', res.remoteError, 'warning');
+      } else {
+        showToast(
+          'Essai gratuit indépendant mis à jour',
+          res.config.enabled
+            ? `Bouton essai indépendant activé pour ${res.config.trial_days} jour(s).`
+            : 'Le bouton essai gratuit indépendant a été désactivé.',
+          'success'
+        );
+      }
+    } finally {
+      setSavingTrialConfig(false);
     }
   };
 
@@ -894,9 +967,9 @@ export const SuperAdminPage: React.FC = () => {
   }
 
   return (
-    <div className="min-h-screen flex bg-[#F3F6FB] text-[#071F49]">
+    <div className="app-theme-scope min-h-screen flex bg-[#F3F6FB] dark:bg-[#0B1220] text-[#071F49] dark:text-slate-100 transition-colors duration-200">
       {/* Standalone Super Admin Sidebar */}
-      <aside className="hidden lg:flex w-[255px] shrink-0 flex-col bg-[#071F49] text-white sticky top-0 h-dvh max-h-screen overflow-hidden">
+      <aside className="hidden lg:flex w-[255px] shrink-0 flex-col bg-[#071F49] text-white sticky top-0 h-dvh max-h-dvh overflow-hidden">
         <div className="h-16 px-4 flex items-center gap-2.5 border-b border-white/10 shrink-0">
           <img
             src={POS_TECH_LOGO_SRC}
@@ -911,7 +984,7 @@ export const SuperAdminPage: React.FC = () => {
           </div>
         </div>
 
-        <nav className="sidebar-scrollbar flex-1 min-h-0 p-3 pb-6 space-y-1 overflow-y-auto overscroll-contain">
+        <nav className="sidebar-scrollbar flex-1 min-h-0 p-3 pb-10 space-y-1 overflow-y-auto overscroll-contain">
           {[
             { id: 'overview', label: 'Vue Plateforme', icon: Activity, title: 'Indicateurs SaaS globaux et essais récents' },
             { id: 'tenants', label: 'Entreprises & Licences', icon: Building2, title: 'Gérer toutes les entreprises inscrites, essais 7j et suspensions' },
@@ -1133,6 +1206,22 @@ export const SuperAdminPage: React.FC = () => {
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={isDark ? 'Passer en mode clair' : 'Passer en mode sombre'}
+              aria-label={isDark ? 'Passer en mode clair' : 'Passer en mode sombre'}
+              aria-pressed={isDark}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 bg-slate-100 dark:bg-[#1D2D49] text-xs font-bold text-[#071F49] dark:text-slate-100 hover:bg-slate-200/80 dark:hover:bg-[#243656]"
+            >
+              {isDark ? (
+                <Sun className="w-4 h-4 text-amber-400 shrink-0" />
+              ) : (
+                <Moon className="w-4 h-4 text-[#0875F9] shrink-0" />
+              )}
+              <span className="hidden sm:inline">{isDark ? 'Mode clair' : 'Mode sombre'}</span>
+            </button>
 
             <button
               type="button"
@@ -2096,13 +2185,160 @@ export const SuperAdminPage: React.FC = () => {
           )}
 
           {tab === 'plans' && (
-            <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
+            <div className="space-y-5">
+              {/* Bloc 1 : Configuration de l'Essai Gratuit Indépendant (hors Tarifs) */}
+              <form
+                onSubmit={handleSaveIndependentTrial}
+                className="bg-white rounded-2xl border border-emerald-200 p-5 shadow-xs space-y-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-emerald-50 text-[#10B981] text-[11px] font-extrabold uppercase">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Indépendant des tarifs
+                    </span>
+                    <h2 className="text-base font-extrabold text-[#071F49] mt-1">
+                      Bouton Essai Gratuit Indépendant (accès direct sans passer par les Tarifs)
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Ce bouton fonctionne séparément des formules Starter, Business et Premium (les tarifs restent toujours soumis à l&apos;approbation du Super Admin).
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap gap-1.5">
+                    {[3, 7, 14, 30].map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setIndTrialDaysStr(String(d))}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors ${
+                          Math.round(parseFloat(indTrialDaysStr) || 7) === d
+                            ? 'bg-[#10B981] text-white'
+                            : 'bg-slate-100 hover:bg-emerald-50 hover:text-[#10B981] text-[#071F49]'
+                        }`}
+                      >
+                        {d} jours
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                  <div className="sm:col-span-2">
+                    <label className="flex items-center gap-2.5 rounded-xl border border-slate-200 bg-slate-50/70 px-3 py-2.5 text-xs font-bold text-[#071F49] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={indTrialEnabled}
+                        onChange={(e) => setIndTrialEnabled(e.target.checked)}
+                        className="w-4 h-4 accent-[#10B981]"
+                      />
+                      <span>Activer le bouton « Essai gratuit » indépendant</span>
+                    </label>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      Durée (1 à 90 jours)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="90"
+                      value={indTrialDaysStr}
+                      onChange={(e) => setIndTrialDaysStr(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-extrabold tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      Utilisateurs max
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="Illimité"
+                      value={indTrialUsersStr}
+                      onChange={(e) => setIndTrialUsersStr(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      Produits max
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="Illimité"
+                      value={indTrialProductsStr}
+                      onChange={(e) => setIndTrialProductsStr(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-end">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      Points de vente max
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      placeholder="Illimité"
+                      value={indTrialStoresStr}
+                      onChange={(e) => setIndTrialStoresStr(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      Titre affiché
+                    </label>
+                    <input
+                      type="text"
+                      value={indTrialTitle}
+                      onChange={(e) => setIndTrialTitle(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-500 mb-1">
+                      Description courte
+                    </label>
+                    <input
+                      type="text"
+                      value={indTrialDescription}
+                      onChange={(e) => setIndTrialDescription(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                  <p className="text-[11px] text-slate-500">
+                    {indTrialEnabled
+                      ? `Bouton actif : Essai gratuit indépendant de ${Math.max(1, Math.min(90, Math.round(parseFloat(indTrialDaysStr) || 7)))} jour(s).`
+                      : 'Bouton désactivé : seules les demandes de tarifs (approbation Super Admin) seront disponibles.'}
+                  </p>
+                  <button
+                    type="submit"
+                    disabled={savingTrialConfig}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#10B981] hover:bg-[#059669] disabled:opacity-60 text-white text-xs font-extrabold"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{savingTrialConfig ? 'Enregistrement...' : 'Enregistrer l’essai indépendant'}</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Bloc 2 : Tarifs publics (toujours par approbation Super Admin) */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
               <div>
                 <h2 className="text-base font-extrabold text-[#071F49]">
-                  Formules d&apos;abonnement publiques (Landing Page / Tarifs)
+                  Formules tarifaires publiques (Approbation Super Admin requise)
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Configurez les tarifs, devises, limites et fonctionnalités des offres Starter, Business et Premium.
+                  Configurez les tarifs, devises, limites et fonctionnalités des offres Starter, Business et Premium. Ces tarifs restent indépendants de l&apos;essai gratuit et passent toujours par votre approbation.
                 </p>
               </div>
 
@@ -2135,6 +2371,10 @@ export const SuperAdminPage: React.FC = () => {
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 text-[#0875F9]">
                             <Clock className="w-3 h-3" />
                             Durée : {pv.durationSummary}
+                          </span>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-[#D97706]">
+                            <ShieldCheck className="w-3 h-3" />
+                            Approbation Super Admin
                           </span>
                           {pv.dailyRateText && (
                             <span className="text-slate-500">{pv.dailyRateText}</span>
@@ -2438,6 +2678,7 @@ export const SuperAdminPage: React.FC = () => {
                 </form>
                 );
               })()}
+              </div>
             </div>
           )}
 

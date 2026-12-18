@@ -18,6 +18,12 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { Modal } from '../components/common/Modal';
 import { ConfirmModal } from '../components/common/ConfirmModal';
+import {
+  QuickAddFkButton,
+  QuickCategoryModal,
+  QuickCustomerModal,
+  QuickProductModal,
+} from '../components/common/QuickEntityModals';
 import { enqueueSyncOperation } from '../sync/syncEngine';
 import { recordAuditEvent } from '../services/auditService';
 import { getPromotionStatus, PROMOTION_TYPE_LABELS } from '../services/promotionEngine';
@@ -164,6 +170,9 @@ export const PromotionsPage: React.FC = () => {
   const [durationUnit, setDurationUnit] = useState<PromoDurationUnit>('unlimited');
   const [formError, setFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Promotion | null>(null);
+  const [quickProductOpen, setQuickProductOpen] = useState(false);
+  const [quickCategoryOpen, setQuickCategoryOpen] = useState(false);
+  const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
 
   const promotions =
     useLiveQuery(
@@ -812,13 +821,36 @@ export const PromotionsPage: React.FC = () => {
             </div>
 
             {(form.scope_type !== 'all' || form.customer_scope === 'specific_customers') && (
-              <input
-                type="text"
-                value={pickerSearch}
-                onChange={(e) => setPickerSearch(e.target.value)}
-                placeholder="Filtrer les éléments à cocher..."
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={pickerSearch}
+                  onChange={(e) => setPickerSearch(e.target.value)}
+                  placeholder="Filtrer les éléments à cocher..."
+                  className="flex-1 min-w-[180px] rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs"
+                />
+                {form.scope_type === 'products' && (
+                  <QuickAddFkButton
+                    onClick={() => setQuickProductOpen(true)}
+                    title="Ajouter un produit sans fermer la promotion"
+                    label="Ajouter produit"
+                  />
+                )}
+                {form.scope_type === 'categories' && (
+                  <QuickAddFkButton
+                    onClick={() => setQuickCategoryOpen(true)}
+                    title="Ajouter une catégorie sans fermer la promotion"
+                    label="Ajouter catégorie"
+                  />
+                )}
+                {form.customer_scope === 'specific_customers' && (
+                  <QuickAddFkButton
+                    onClick={() => setQuickCustomerOpen(true)}
+                    title="Ajouter un client sans fermer la promotion"
+                    label="Ajouter client"
+                  />
+                )}
+              </div>
             )}
 
             {form.scope_type === 'products' && (
@@ -1165,6 +1197,45 @@ export const PromotionsPage: React.FC = () => {
         title="Supprimer la promotion"
         message={`Confirmez-vous la suppression de « ${deleteTarget?.name || ''} » ?`}
         confirmLabel="Supprimer"
+      />
+
+      <QuickProductModal
+        isOpen={quickProductOpen}
+        onClose={() => setQuickProductOpen(false)}
+        onCreated={(prod) =>
+          setForm((prev) => ({
+            ...prev,
+            product_ids: prev.product_ids.includes(prod.id)
+              ? prev.product_ids
+              : [...prev.product_ids, prod.id],
+          }))
+        }
+      />
+
+      <QuickCategoryModal
+        isOpen={quickCategoryOpen}
+        onClose={() => setQuickCategoryOpen(false)}
+        onCreated={(cat) =>
+          setForm((prev) => ({
+            ...prev,
+            category_ids: prev.category_ids.includes(cat.id)
+              ? prev.category_ids
+              : [...prev.category_ids, cat.id],
+          }))
+        }
+      />
+
+      <QuickCustomerModal
+        isOpen={quickCustomerOpen}
+        onClose={() => setQuickCustomerOpen(false)}
+        onCreated={(cust) =>
+          setForm((prev) => ({
+            ...prev,
+            customer_ids: prev.customer_ids.includes(cust.id)
+              ? prev.customer_ids
+              : [...prev.customer_ids, cust.id],
+          }))
+        }
       />
     </div>
   );

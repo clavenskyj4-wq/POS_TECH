@@ -19,6 +19,8 @@ import {
   RotateCcw,
   Globe,
   Check,
+  FileDown,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../offline/dexieDb';
@@ -31,9 +33,18 @@ import { ProductImage } from '../components/common/ProductImage';
 import { BarcodeSvg } from '../components/common/BarcodeSvg';
 import { Modal } from '../components/common/Modal';
 import { ConfirmModal } from '../components/common/ConfirmModal';
+import {
+  QuickAddFkButton,
+  QuickCategoryModal,
+  QuickSupplierModal,
+} from '../components/common/QuickEntityModals';
 import { ProductImportModal } from '../components/products/ProductImportModal';
 import { enqueueSyncOperation } from '../sync/syncEngine';
 import { recordAuditEvent } from '../services/auditService';
+import {
+  exportProductsCatalogExcel,
+  exportProductsCatalogPdf,
+} from '../services/reportService';
 import { productSchema } from '../utils/validators';
 import { DEFAULT_CURRENCY } from '../utils/currencies';
 import { RequiredMark, validateFormRequiredFields } from '../utils/formValidation';
@@ -120,6 +131,9 @@ export const ProductsPage: React.FC = () => {
   const [labelShowCompany, setLabelShowCompany] = useState(true);
   const [labelBusy, setLabelBusy] = useState(false);
   const [importModalOpen, setImportModalOpen] = useState(false);
+  const [exportBusy, setExportBusy] = useState(false);
+  const [quickCatOpen, setQuickCatOpen] = useState(false);
+  const [quickSupOpen, setQuickSupOpen] = useState(false);
 
   const products = useLiveQuery(
     () => db.products.where('tenant_id').equals(activeTenantId).toArray(),
@@ -697,6 +711,52 @@ export const ProductsPage: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              if (!activeTenant || !settings) return;
+              exportProductsCatalogExcel({
+                tenant: activeTenant,
+                settings,
+                products: filtered,
+                categories,
+                suppliers,
+                filterLabel: catFilter !== 'all' ? categoryMap.get(catFilter)?.name : 'Catalogue filtré',
+              });
+              showToast('Export Excel réussi', `${filtered.length} produit(s) exporté(s) en Excel.`, 'success');
+            }}
+            title="Exporter les produits affichés au format Excel (.xlsx)"
+            className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 text-[#071F49] text-xs font-bold shadow-xs"
+          >
+            <FileSpreadsheet className="w-4 h-4 text-[#10B981]" />
+            Excel
+          </button>
+          <button
+            type="button"
+            disabled={exportBusy}
+            onClick={async () => {
+              if (!activeTenant || !settings) return;
+              setExportBusy(true);
+              try {
+                await exportProductsCatalogPdf({
+                  tenant: activeTenant,
+                  settings,
+                  products: filtered,
+                  categories,
+                  suppliers,
+                  filterLabel: catFilter !== 'all' ? categoryMap.get(catFilter)?.name : 'Catalogue filtré',
+                });
+                showToast('Export PDF réussi', `${filtered.length} produit(s) exporté(s) en PDF.`, 'success');
+              } finally {
+                setExportBusy(false);
+              }
+            }}
+            title="Exporter les produits affichés au format PDF"
+            className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 hover:border-[#EF4444] hover:bg-red-50/40 text-[#071F49] text-xs font-bold shadow-xs disabled:opacity-60"
+          >
+            <FileDown className="w-4 h-4 text-[#EF4444]" />
+            {exportBusy ? 'PDF...' : 'PDF'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               const initial: Record<string, number> = {};
               products.slice(0, 6).forEach((p) => {
                 initial[p.id] = 1;
@@ -805,7 +865,7 @@ export const ProductsPage: React.FC = () => {
 
       {/* Products Table with Sticky Headers & Frozen First Column */}
       <div className="bg-white rounded-2xl border border-slate-200/80 overflow-hidden shadow-xs">
-        <div className="overflow-auto max-h-[66vh] relative">
+        <div className="overflow-auto max-h-[70dvh] pb-2 relative">
           <table className="w-full min-w-[1120px] text-left border-collapse">
             <thead>
               <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-500">
@@ -991,19 +1051,25 @@ export const ProductsPage: React.FC = () => {
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Catégorie <RequiredMark />
               </label>
-              <select
-                required
-                value={form.category_id}
-                onChange={(e) => updateForm({ category_id: e.target.value })}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0875F9]"
-              >
-                <option value="">Sélectionner une catégorie...</option>
-                {categories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-2">
+                <select
+                  required
+                  value={form.category_id}
+                  onChange={(e) => updateForm({ category_id: e.target.value })}
+                  className="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0875F9]"
+                >
+                  <option value="">Sélectionner une catégorie...</option>
+                  {categories.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                <QuickAddFkButton
+                  onClick={() => setQuickCatOpen(true)}
+                  title="Ajouter une nouvelle catégorie sans fermer la fiche produit"
+                />
+              </div>
             </div>
 
             <div>
@@ -1194,18 +1260,24 @@ export const ProductsPage: React.FC = () => {
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Fournisseur principal (optionnel)
               </label>
-              <select
-                value={form.supplier_id}
-                onChange={(e) => updateForm({ supplier_id: e.target.value })}
-                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0875F9]"
-              >
-                <option value="">Aucun fournisseur sélectionné</option>
-                {suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-2">
+                <select
+                  value={form.supplier_id}
+                  onChange={(e) => updateForm({ supplier_id: e.target.value })}
+                  className="flex-1 min-w-0 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#0875F9]"
+                >
+                  <option value="">Aucun fournisseur sélectionné</option>
+                  {suppliers.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+                <QuickAddFkButton
+                  onClick={() => setQuickSupOpen(true)}
+                  title="Ajouter un nouveau fournisseur sans fermer la fiche produit"
+                />
+              </div>
             </div>
 
             <div className="sm:col-span-2">
@@ -1852,6 +1924,17 @@ export const ProductsPage: React.FC = () => {
         detail="Cette action supprimera définitivement la fiche produit du catalogue."
         confirmLabel="Supprimer le produit"
         severity="danger"
+      />
+
+      <QuickCategoryModal
+        isOpen={quickCatOpen}
+        onClose={() => setQuickCatOpen(false)}
+        onCreated={(cat) => updateForm({ category_id: cat.id })}
+      />
+      <QuickSupplierModal
+        isOpen={quickSupOpen}
+        onClose={() => setQuickSupOpen(false)}
+        onCreated={(sup) => updateForm({ supplier_id: sup.id })}
       />
     </div>
   );

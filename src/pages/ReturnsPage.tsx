@@ -23,6 +23,11 @@ import { useToast } from '../contexts/ToastContext';
 import { Modal } from '../components/common/Modal';
 import { ProductImage } from '../components/common/ProductImage';
 import {
+  QuickAddFkButton,
+  QuickCustomerModal,
+  QuickProductModal,
+} from '../components/common/QuickEntityModals';
+import {
   exportReturnReceiptPdf,
   getSaleReturnableQuantities,
   printReturnReceipt,
@@ -84,6 +89,8 @@ export const ReturnsPage: React.FC<ReturnsPageProps> = ({
   const [historySearch, setHistorySearch] = useState('');
   const [previewReturn, setPreviewReturn] = useState<SaleReturn | null>(null);
   const [exportingPdf, setExportingPdf] = useState(false);
+  const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
+  const [quickExchangeProductOpen, setQuickExchangeProductOpen] = useState(false);
 
   const sales =
     useLiveQuery(
@@ -712,14 +719,20 @@ export const ReturnsPage: React.FC<ReturnsPageProps> = ({
                             <p className="text-xs font-extrabold text-[#071F49]">
                               Articles de remplacement remis au client
                             </p>
-                            <div className="relative w-full sm:w-64">
-                              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                              <input
-                                type="text"
-                                value={exchangeSearch}
-                                onChange={(e) => setExchangeSearch(e.target.value)}
-                                placeholder="Rechercher produit d'échange..."
-                                className="w-full rounded-xl border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs"
+                            <div className="flex items-center gap-2 w-full sm:w-auto">
+                              <div className="relative flex-1 sm:w-60">
+                                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                                <input
+                                  type="text"
+                                  value={exchangeSearch}
+                                  onChange={(e) => setExchangeSearch(e.target.value)}
+                                  placeholder="Rechercher produit d'échange..."
+                                  className="w-full rounded-xl border border-slate-300 bg-white pl-8 pr-3 py-1.5 text-xs"
+                                />
+                              </div>
+                              <QuickAddFkButton
+                                onClick={() => setQuickExchangeProductOpen(true)}
+                                title="Créer un nouveau produit de remplacement"
                               />
                             </div>
                           </div>
@@ -861,18 +874,24 @@ export const ReturnsPage: React.FC<ReturnsPageProps> = ({
                         <label className="block text-xs font-semibold text-slate-600 mb-1">
                           Client rattaché (pour Avoir client)
                         </label>
-                        <select
-                          value={creditCustomerId}
-                          onChange={(e) => setCreditCustomerId(e.target.value)}
-                          className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-                        >
-                          <option value="">Client comptoir (bon code AVR uniquement)</option>
-                          {customers.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.full_name} {c.phone ? `(${c.phone})` : ''}
-                            </option>
-                          ))}
-                        </select>
+                        <div className="flex items-center gap-2">
+                          <select
+                            value={creditCustomerId}
+                            onChange={(e) => setCreditCustomerId(e.target.value)}
+                            className="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                          >
+                            <option value="">Client comptoir (bon code AVR uniquement)</option>
+                            {customers.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.full_name} {c.phone ? `(${c.phone})` : ''}
+                              </option>
+                            ))}
+                          </select>
+                          <QuickAddFkButton
+                            onClick={() => setQuickCustomerOpen(true)}
+                            title="Ajouter un nouveau client sans quitter le retour"
+                          />
+                        </div>
                       </div>
                     </div>
 
@@ -1328,6 +1347,18 @@ export const ReturnsPage: React.FC<ReturnsPageProps> = ({
           </div>
         )}
       </Modal>
+
+      <QuickCustomerModal
+        isOpen={quickCustomerOpen}
+        onClose={() => setQuickCustomerOpen(false)}
+        onCreated={(customer) => setCreditCustomerId(customer.id)}
+      />
+
+      <QuickProductModal
+        isOpen={quickExchangeProductOpen}
+        onClose={() => setQuickExchangeProductOpen(false)}
+        onCreated={(prod) => addExchangeProduct(prod)}
+      />
     </div>
   );
 };

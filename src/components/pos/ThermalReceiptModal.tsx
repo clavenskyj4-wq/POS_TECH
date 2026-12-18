@@ -243,14 +243,14 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
     const itemsThermalHtml = items
       .map(
         (item) => `
-      <div style="margin-bottom:5px;">
-        <div style="display:flex;justify-content:space-between;gap:6px;">
-          <span style="font-weight:700;">${e(item.product_name)}</span>
-          <span style="font-weight:700;white-space:nowrap;">${e(
+      <div style="margin-bottom:6px;">
+        <div style="display:flex;justify-content:space-between;gap:6px;line-height:1.4;">
+          <span style="font-weight:700;color:#000;">${e(item.product_name)}</span>
+          <span style="font-weight:800;white-space:nowrap;color:#000;">${e(
             formatCurrency(item.line_total, settings.currency)
           )}</span>
         </div>
-        <div style="font-size:9.5px;color:#333;">${e(item.quantity)} x ${e(
+        <div style="font-size:${paperFormat === '58mm' ? '10.5px' : '11px'};font-weight:600;color:#000;">${e(item.quantity)} x ${e(
           formatCurrency(item.unit_price, settings.currency)
         )}</div>
       </div>`
@@ -265,19 +265,19 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
 <style>
   @page { size: ${mmWidth} auto; margin: 2mm; }
   body { font-family: 'Courier New', Courier, monospace; color: #000; width: ${mmWidth}; margin: 0 auto; padding: 6px; font-size: ${
-      paperFormat === '58mm' ? '10px' : '11px'
-    }; }
-  .sep { border-top: 1px dashed #444; margin: 7px 0; }
-  .row { display:flex; justify-content:space-between; gap:6px; margin-bottom:2px; }
+      paperFormat === '58mm' ? '11.5px' : '12.5px'
+    }; line-height: 1.45; }
+  .sep { border-top: 1.5px dashed #000; margin: 8px 0; }
+  .row { display:flex; justify-content:space-between; gap:6px; margin-bottom:3px; font-weight:600; }
 </style>
 </head>
 <body>
   <div style="text-align:center;">
     ${logoHtml}
-    <div style="font-weight:800;font-size:13px;">${e(tenant.name.toUpperCase())}</div>
-    ${tenant.address ? `<div style="font-size:9.5px;">${e(tenant.address)}${tenant.city ? `, ${e(tenant.city)}` : ''}</div>` : ''}
-    ${tenant.phone ? `<div style="font-size:9.5px;">Tél : ${e(tenant.phone)}</div>` : ''}
-    ${settings.receipt_header ? `<div style="font-size:9.5px;font-weight:700;margin-top:2px;">${e(settings.receipt_header)}</div>` : ''}
+    <div style="font-weight:800;font-size:14.5px;color:#000;">${e(tenant.name.toUpperCase())}</div>
+    ${tenant.address ? `<div style="font-size:11px;font-weight:600;color:#000;">${e(tenant.address)}${tenant.city ? `, ${e(tenant.city)}` : ''}</div>` : ''}
+    ${tenant.phone ? `<div style="font-size:11px;font-weight:600;color:#000;">Tél : ${e(tenant.phone)}</div>` : ''}
+    ${settings.receipt_header ? `<div style="font-size:11px;font-weight:700;margin-top:3px;color:#000;">${e(settings.receipt_header)}</div>` : ''}
   </div>
   <div class="sep"></div>
   <div class="row"><span>Facture :</span><strong>${e(sale.sale_number)}</strong></div>
@@ -337,9 +337,9 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
   <div class="sep"></div>
   <div style="text-align:center;">
     ${qrHtml}
-    <div style="font-size:9px;font-weight:700;margin-top:3px;">Sceau : ${e(secBundle.signatureCode)}</div>
-    <div style="font-size:8.5px;color:#333;">Scannez le QR pour vérifier l'authenticité</div>
-    <div style="font-size:9.5px;font-weight:700;margin-top:5px;">${e(settings.receipt_footer || 'Merci de votre visite !')}</div>
+    <div style="font-size:10.5px;font-weight:800;margin-top:4px;color:#000;">Sceau : ${e(secBundle.signatureCode)}</div>
+    <div style="font-size:10px;font-weight:600;color:#000;">Scannez le QR pour vérifier l'authenticité</div>
+    <div style="font-size:11px;font-weight:700;margin-top:6px;color:#000;">${e(settings.receipt_footer || 'Merci de votre visite !')}</div>
   </div>
 </body>
 </html>`;
@@ -443,7 +443,7 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
         {/* Receipt Preview */}
         <div className="flex justify-center bg-slate-100 p-4 rounded-xl border border-slate-200 overflow-x-auto">
           {paperFormat === 'a4' ? (
-            <div className="no-dark-surface bg-white text-[#0f172a] shadow-md border border-slate-300 rounded-xl w-full max-w-[660px] p-6 space-y-4 text-xs">
+            <div className="no-dark-surface bg-white text-[#0f172a] shadow-md border border-slate-300 rounded-xl w-full max-w-[680px] p-6 space-y-4 text-[13px] leading-relaxed">
               <div className="bg-[#071F49] text-white rounded-xl p-4 flex items-center justify-between gap-4">
                 <div className="flex items-center gap-3">
                   {tenant.logo_url && (
@@ -455,50 +455,50 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
                   )}
                   <div>
                     <p className="font-extrabold text-base uppercase">{tenant.name}</p>
-                    <p className="text-[11px] text-blue-200">
+                    <p className="text-xs text-blue-100">
                       {[tenant.address, tenant.city, tenant.phone].filter(Boolean).join(' · ')}
                     </p>
                   </div>
                 </div>
                 <div className="text-right">
                   <p className="font-extrabold text-sm">FACTURE A4</p>
-                  <p className="font-mono text-[11px] text-blue-200">{sale.sale_number}</p>
-                  <p className="text-[10px] text-slate-300">{formatDateTime(sale.created_at, settings.date_format)}</p>
+                  <p className="font-mono text-xs text-blue-100 font-bold">{sale.sale_number}</p>
+                  <p className="text-[11px] text-slate-200">{formatDateTime(sale.created_at, settings.date_format)}</p>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
-                <div>
-                  <p><span className="text-slate-500">Client :</span> <strong>{sale.customer_name || 'Client comptoir'}</strong></p>
+              <div className="grid grid-cols-2 gap-3 bg-slate-50 border border-slate-300 rounded-xl p-3.5 text-xs">
+                <div className="space-y-1">
+                  <p><span className="text-slate-700 font-semibold">Client :</span> <strong className="text-[#071F49]">{sale.customer_name || 'Client comptoir'}</strong></p>
                   <p>
-                    <span className="text-slate-500">Caissier :</span> <strong>{sale.cashier_name}</strong>
-                    {sale.store_name && <span className="text-slate-500"> · {sale.store_name}</span>}
+                    <span className="text-slate-700 font-semibold">Caissier :</span> <strong className="text-[#071F49]">{sale.cashier_name}</strong>
+                    {sale.store_name && <span className="text-slate-700"> · {sale.store_name}</span>}
                   </p>
                 </div>
-                <div className="text-right">
-                  <p><span className="text-slate-500">Mode :</span> <strong>{PAYMENT_METHOD_LABELS[sale.payment_method] || sale.payment_method}</strong></p>
-                  <p className="font-mono text-[11px] text-[#0875F9]">Sceau : <strong>{secBundle.signatureCode}</strong></p>
+                <div className="text-right space-y-1">
+                  <p><span className="text-slate-700 font-semibold">Mode :</span> <strong className="text-[#071F49]">{PAYMENT_METHOD_LABELS[sale.payment_method] || sale.payment_method}</strong></p>
+                  <p className="font-mono text-xs text-[#044FC1]">Sceau : <strong>{secBundle.signatureCode}</strong></p>
                 </div>
               </div>
 
-              <table className="w-full text-left border-collapse">
+              <table className="w-full text-left border-collapse text-[13px]">
                 <thead>
-                  <tr className="bg-[#071F49] text-white text-[11px]">
-                    <th className="py-2 px-3 rounded-tl-lg">Article</th>
-                    <th className="py-2 px-3 text-right">Qté</th>
-                    <th className="py-2 px-3 text-right">P.U.</th>
-                    <th className="py-2 px-3 text-right rounded-tr-lg">Total</th>
+                  <tr className="bg-[#071F49] text-white text-xs">
+                    <th className="py-2.5 px-3 rounded-tl-lg">Article</th>
+                    <th className="py-2.5 px-3 text-right">Qté</th>
+                    <th className="py-2.5 px-3 text-right">P.U.</th>
+                    <th className="py-2.5 px-3 text-right rounded-tr-lg">Total</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
                   {items.map((item) => (
                     <tr key={item.id}>
-                      <td className="py-2 px-3 font-semibold text-[#071F49]">{item.product_name}</td>
-                      <td className="py-2 px-3 text-right tabular-nums">{item.quantity}</td>
-                      <td className="py-2 px-3 text-right tabular-nums">
+                      <td className="py-2.5 px-3 font-semibold text-[#071F49]">{item.product_name}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-900 font-medium">{item.quantity}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums text-slate-900 font-medium">
                         {formatCurrency(item.unit_price, settings.currency)}
                       </td>
-                      <td className="py-2 px-3 text-right font-bold tabular-nums">
+                      <td className="py-2.5 px-3 text-right font-bold tabular-nums text-[#071F49]">
                         {formatCurrency(item.line_total, settings.currency)}
                       </td>
                     </tr>
@@ -507,71 +507,71 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
               </table>
 
               <div className="flex flex-col sm:flex-row justify-between gap-4 pt-2">
-                <div className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 flex-1">
+                <div className="flex items-center gap-3 rounded-xl border border-slate-300 bg-slate-50 p-3.5 flex-1">
                   {qrDataUrl && (
-                    <img src={qrDataUrl} alt="QR Code Sécurité" className="w-20 h-20 rounded bg-white p-1 border border-slate-200 shrink-0" />
+                    <img src={qrDataUrl} alt="QR Code Sécurité" className="w-20 h-20 rounded bg-white p-1 border border-slate-300 shrink-0" />
                   )}
-                  <div className="text-[11px] space-y-1">
+                  <div className="text-xs space-y-1">
                     <p className="font-extrabold text-[#071F49] flex items-center gap-1">
-                      <ShieldCheck className="w-3.5 h-3.5 text-[#10B981]" />
+                      <ShieldCheck className="w-4 h-4 text-[#10B981]" />
                       Certificat Anti-Falsification
                     </p>
-                    <p className="font-mono text-[10.5px] text-[#0875F9] font-bold">{secBundle.signatureCode}</p>
-                    <p className="text-slate-500 leading-snug">
+                    <p className="font-mono text-xs text-[#044FC1] font-bold">{secBundle.signatureCode}</p>
+                    <p className="text-slate-700 leading-snug">
                       Scannez ce QR Code pour authentifier cette facture POS_TECH.
                     </p>
                   </div>
                 </div>
 
-                <div className="w-full sm:w-64 rounded-xl border border-slate-200 p-3 space-y-1.5">
+                <div className="w-full sm:w-68 rounded-xl border border-slate-300 p-3.5 space-y-1.5 text-xs">
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Sous-total</span>
-                    <span className="tabular-nums">{formatCurrency(sale.subtotal, settings.currency)}</span>
+                    <span className="text-slate-700 font-medium">Sous-total</span>
+                    <span className="tabular-nums font-semibold text-slate-900">{formatCurrency(sale.subtotal, settings.currency)}</span>
                   </div>
                   {sale.promo_discount_amount && sale.promo_discount_amount > 0 ? (
-                    <div className="flex justify-between text-[#10B981] font-semibold">
+                    <div className="flex justify-between text-[#047857] font-bold">
                       <span>Économies promo</span>
                       <span className="tabular-nums">-{formatCurrency(sale.promo_discount_amount, settings.currency)}</span>
                     </div>
                   ) : null}
                   {sale.discount_amount > 0 && (
                     <div className="flex justify-between">
-                      <span className="text-slate-500">Remise</span>
-                      <span className="tabular-nums">-{formatCurrency(sale.discount_amount, settings.currency)}</span>
+                      <span className="text-slate-700 font-medium">Remise</span>
+                      <span className="tabular-nums font-semibold text-slate-900">-{formatCurrency(sale.discount_amount, settings.currency)}</span>
                     </div>
                   )}
                   {sale.loyalty_discount_amount && sale.loyalty_discount_amount > 0 ? (
-                    <div className="flex justify-between text-indigo-600 font-semibold">
+                    <div className="flex justify-between text-indigo-700 font-bold">
                       <span>Fidélité ({sale.loyalty_points_redeemed || 0} pts)</span>
                       <span className="tabular-nums">-{formatCurrency(sale.loyalty_discount_amount, settings.currency)}</span>
                     </div>
                   ) : null}
                   <div className="flex justify-between">
-                    <span className="text-slate-500">TVA ({settings.tax_rate}%)</span>
-                    <span className="tabular-nums">{formatCurrency(sale.tax_amount, settings.currency)}</span>
+                    <span className="text-slate-700 font-medium">TVA ({settings.tax_rate}%)</span>
+                    <span className="tabular-nums font-semibold text-slate-900">{formatCurrency(sale.tax_amount, settings.currency)}</span>
                   </div>
-                  <div className="flex justify-between font-extrabold text-sm text-[#071F49] pt-1.5 border-t border-slate-200">
+                  <div className="flex justify-between font-extrabold text-sm text-[#071F49] pt-1.5 border-t border-slate-300">
                     <span>TOTAL TTC</span>
                     <span className="tabular-nums">{formatCurrency(sale.total, settings.currency)}</span>
                   </div>
-                  <div className="flex justify-between text-[11px]">
-                    <span className="text-slate-500">Reçu</span>
-                    <span className="tabular-nums font-semibold">{formatCurrency(sale.paid_amount, settings.currency)}</span>
+                  <div className="flex justify-between text-xs">
+                    <span className="text-slate-700 font-medium">Reçu</span>
+                    <span className="tabular-nums font-bold text-slate-900">{formatCurrency(sale.paid_amount, settings.currency)}</span>
                   </div>
                   {sale.total > sale.paid_amount + 0.01 && (
-                    <div className="flex justify-between text-[11px] font-bold text-[#7042DB]">
+                    <div className="flex justify-between text-xs font-bold text-[#7042DB]">
                       <span>Crédit</span>
                       <span className="tabular-nums">{formatCurrency(sale.total - sale.paid_amount, settings.currency)}</span>
                     </div>
                   )}
                   {sale.change_amount > 0 && (
-                    <div className="flex justify-between text-[11px] font-bold">
+                    <div className="flex justify-between text-xs font-bold text-slate-900">
                       <span>Monnaie</span>
                       <span className="tabular-nums">{formatCurrency(sale.change_amount, settings.currency)}</span>
                     </div>
                   )}
                   {sale.loyalty_points_earned && sale.loyalty_points_earned > 0 ? (
-                    <div className="flex justify-between text-[11px] font-bold text-[#0875F9]">
+                    <div className="flex justify-between text-xs font-bold text-[#044FC1]">
                       <span>Points gagnés</span>
                       <span className="tabular-nums">+{sale.loyalty_points_earned} pts</span>
                     </div>
@@ -582,73 +582,73 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
           ) : (
             <div
               id="thermal-receipt-print"
-              className={`no-dark-surface bg-white text-black shadow-md border border-slate-300 p-4 font-mono text-[11px] leading-snug ${
-                paperFormat === '58mm' ? 'w-[220px] receipt-58mm' : 'w-[302px] receipt-80mm'
+              className={`no-dark-surface bg-white text-black shadow-md border-2 border-slate-400 p-4 font-mono text-[12.5px] leading-relaxed ${
+                paperFormat === '58mm' ? 'w-[268px] receipt-58mm' : 'w-[356px] receipt-80mm'
               }`}
             >
-              <div className="text-center border-b border-dashed border-black/40 pb-2.5 mb-2.5">
+              <div className="text-center border-b-2 border-dashed border-slate-800 pb-3 mb-3">
                 {tenant.logo_url && (
                   <img
                     src={tenant.logo_url}
                     alt={tenant.name}
-                    className="max-h-12 max-w-[130px] object-contain mx-auto mb-1.5"
+                    className="max-h-12 max-w-[140px] object-contain mx-auto mb-1.5"
                   />
                 )}
-                <p className="font-bold text-sm tracking-tight uppercase">{tenant.name}</p>
+                <p className="font-extrabold text-[15px] tracking-tight uppercase text-black">{tenant.name}</p>
                 {tenant.address && (
-                  <p className="text-[10px] text-neutral-800 break-words">
+                  <p className="text-[11.5px] font-medium text-black break-words">
                     {tenant.address}
                     {tenant.city ? `, ${tenant.city}` : ''}
                   </p>
                 )}
-                {tenant.phone && <p className="text-[10px] text-neutral-800">Tél : {tenant.phone}</p>}
+                {tenant.phone && <p className="text-[11.5px] font-medium text-black">Tél : {tenant.phone}</p>}
                 {settings.receipt_header && (
-                  <p className="text-[10px] font-semibold mt-1 text-black">{settings.receipt_header}</p>
+                  <p className="text-[11.5px] font-bold mt-1 text-black">{settings.receipt_header}</p>
                 )}
               </div>
 
-              <div className="space-y-0.5 text-[10px] border-b border-dashed border-black/40 pb-2 mb-2">
+              <div className="space-y-1 text-[11.5px] text-black border-b-2 border-dashed border-slate-800 pb-2.5 mb-2.5">
                 <div className="flex justify-between gap-2">
-                  <span>Facture :</span>
-                  <span className="font-bold text-right break-all">{sale.sale_number}</span>
+                  <span className="font-semibold">Facture :</span>
+                  <span className="font-extrabold text-right break-all">{sale.sale_number}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span>Date :</span>
-                  <span>{formatDateTime(sale.created_at, settings.date_format)}</span>
+                  <span className="font-semibold">Date :</span>
+                  <span className="font-medium">{formatDateTime(sale.created_at, settings.date_format)}</span>
                 </div>
                 {sale.store_name && (
                   <div className="flex justify-between">
-                    <span>Magasin :</span>
-                    <span>{sale.store_name}</span>
+                    <span className="font-semibold">Magasin :</span>
+                    <span className="font-medium">{sale.store_name}</span>
                   </div>
                 )}
                 <div className="flex justify-between">
-                  <span>Caissier :</span>
-                  <span>{sale.cashier_name}</span>
+                  <span className="font-semibold">Caissier :</span>
+                  <span className="font-medium">{sale.cashier_name}</span>
                 </div>
                 {sale.customer_name && (
                   <div className="flex justify-between">
-                    <span>Client :</span>
-                    <span>{sale.customer_name}</span>
+                    <span className="font-semibold">Client :</span>
+                    <span className="font-medium">{sale.customer_name}</span>
                   </div>
                 )}
               </div>
 
-              <div className="border-b border-dashed border-black/40 pb-2 mb-2">
-                <div className="flex justify-between font-bold text-[10px] pb-1 border-b border-black/20 mb-1">
+              <div className="border-b-2 border-dashed border-slate-800 pb-2.5 mb-2.5">
+                <div className="flex justify-between font-extrabold text-[11.5px] text-black pb-1.5 border-b border-slate-800 mb-1.5">
                   <span>ARTICLE</span>
                   <span>TOTAL</span>
                 </div>
-                <div className="space-y-1.5">
+                <div className="space-y-2">
                   {items.map((item) => (
                     <div key={item.id}>
-                      <div className="flex justify-between gap-2">
-                        <span className="font-semibold break-words flex-1">{item.product_name}</span>
-                        <span className="tabular-nums font-semibold shrink-0">
+                      <div className="flex justify-between gap-2 text-[12px] text-black">
+                        <span className="font-bold break-words flex-1">{item.product_name}</span>
+                        <span className="tabular-nums font-extrabold shrink-0">
                           {formatCurrency(item.line_total, settings.currency)}
                         </span>
                       </div>
-                      <div className="text-[9.5px] text-neutral-700 tabular-nums">
+                      <div className="text-[11px] font-semibold text-slate-900 tabular-nums">
                         {item.quantity} × {formatCurrency(item.unit_price, settings.currency)}
                       </div>
                     </div>
@@ -656,56 +656,56 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
                 </div>
               </div>
 
-              <div className="space-y-1 text-[10.5px] border-b border-dashed border-black/40 pb-2 mb-2">
+              <div className="space-y-1 text-[12px] text-black border-b-2 border-dashed border-slate-800 pb-2.5 mb-2.5">
                 <div className="flex justify-between">
-                  <span>Sous-total</span>
-                  <span className="tabular-nums">{formatCurrency(sale.subtotal, settings.currency)}</span>
+                  <span className="font-medium">Sous-total</span>
+                  <span className="tabular-nums font-semibold">{formatCurrency(sale.subtotal, settings.currency)}</span>
                 </div>
                 {sale.promo_discount_amount && sale.promo_discount_amount > 0 ? (
-                  <div className="flex justify-between font-semibold">
+                  <div className="flex justify-between font-bold">
                     <span>Économies promo</span>
                     <span className="tabular-nums">-{formatCurrency(sale.promo_discount_amount, settings.currency)}</span>
                   </div>
                 ) : null}
                 {sale.discount_amount > 0 && (
-                  <div className="flex justify-between">
+                  <div className="flex justify-between font-medium">
                     <span>Remise</span>
-                    <span className="tabular-nums">-{formatCurrency(sale.discount_amount, settings.currency)}</span>
+                    <span className="tabular-nums font-semibold">-{formatCurrency(sale.discount_amount, settings.currency)}</span>
                   </div>
                 )}
                 {sale.loyalty_discount_amount && sale.loyalty_discount_amount > 0 ? (
-                  <div className="flex justify-between font-semibold">
+                  <div className="flex justify-between font-bold">
                     <span>Fidélité ({sale.loyalty_points_redeemed || 0} pts)</span>
                     <span className="tabular-nums">-{formatCurrency(sale.loyalty_discount_amount, settings.currency)}</span>
                   </div>
                 ) : null}
-                <div className="flex justify-between">
+                <div className="flex justify-between font-medium">
                   <span>TVA ({settings.tax_rate}%)</span>
-                  <span className="tabular-nums">{formatCurrency(sale.tax_amount, settings.currency)}</span>
+                  <span className="tabular-nums font-semibold">{formatCurrency(sale.tax_amount, settings.currency)}</span>
                 </div>
-                <div className="flex justify-between font-bold text-xs pt-1 border-t border-black/30">
+                <div className="flex justify-between font-extrabold text-sm pt-1.5 border-t-2 border-black text-black">
                   <span>TOTAL</span>
                   <span className="tabular-nums">{formatCurrency(sale.total, settings.currency)}</span>
                 </div>
               </div>
 
-              <div className="space-y-0.5 text-[10px] border-b border-dashed border-black/40 pb-2 mb-2">
+              <div className="space-y-1 text-[11.5px] text-black border-b-2 border-dashed border-slate-800 pb-2.5 mb-2.5">
                 <div className="flex justify-between">
-                  <span>Paiement :</span>
-                  <span className="font-semibold">{PAYMENT_METHOD_LABELS[sale.payment_method] || sale.payment_method}</span>
+                  <span className="font-medium">Paiement :</span>
+                  <span className="font-bold">{PAYMENT_METHOD_LABELS[sale.payment_method] || sale.payment_method}</span>
                 </div>
                 {payments.map((p) => (
-                  <div key={p.id} className="flex justify-between text-neutral-700">
+                  <div key={p.id} className="flex justify-between font-medium text-black">
                     <span>• {PAYMENT_METHOD_LABELS[p.method] || p.method}</span>
-                    <span className="tabular-nums">{formatCurrency(p.amount, settings.currency)}</span>
+                    <span className="tabular-nums font-semibold">{formatCurrency(p.amount, settings.currency)}</span>
                   </div>
                 ))}
                 <div className="flex justify-between">
-                  <span>Montant reçu :</span>
-                  <span className="tabular-nums">{formatCurrency(sale.paid_amount, settings.currency)}</span>
+                  <span className="font-medium">Montant reçu :</span>
+                  <span className="tabular-nums font-bold">{formatCurrency(sale.paid_amount, settings.currency)}</span>
                 </div>
                 {sale.total > sale.paid_amount + 0.01 && (
-                  <div className="flex justify-between font-bold">
+                  <div className="flex justify-between font-extrabold">
                     <span>Porté au crédit :</span>
                     <span className="tabular-nums">
                       {formatCurrency(sale.total - sale.paid_amount, settings.currency)}
@@ -713,13 +713,13 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
                   </div>
                 )}
                 {sale.change_amount > 0 && (
-                  <div className="flex justify-between font-bold">
+                  <div className="flex justify-between font-extrabold">
                     <span>Monnaie rendue :</span>
                     <span className="tabular-nums">{formatCurrency(sale.change_amount, settings.currency)}</span>
                   </div>
                 )}
                 {sale.loyalty_points_earned && sale.loyalty_points_earned > 0 ? (
-                  <div className="flex justify-between font-bold">
+                  <div className="flex justify-between font-extrabold">
                     <span>Points gagnés :</span>
                     <span className="tabular-nums">+{sale.loyalty_points_earned} pts</span>
                   </div>
@@ -727,25 +727,25 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
               </div>
 
               {/* Anti-tamper QR Security Block */}
-              <div className="text-center border-b border-dashed border-black/40 pb-2 mb-2">
+              <div className="text-center border-b-2 border-dashed border-slate-800 pb-2.5 mb-2.5">
                 {qrDataUrl && (
                   <img
                     src={qrDataUrl}
                     alt="QR Code Anti-Falsification"
-                    className="w-20 h-20 mx-auto my-1 border border-black/15 p-0.5 bg-white"
+                    className="w-24 h-24 mx-auto my-1 border border-slate-800 p-0.5 bg-white"
                   />
                 )}
-                <p className="text-[9px] font-bold text-black">
+                <p className="text-[11px] font-extrabold text-black">
                   Sceau sécurité : {secBundle.signatureCode}
                 </p>
-                <p className="text-[8.5px] text-neutral-600">
+                <p className="text-[10.5px] font-semibold text-black">
                   Scannez le QR pour vérifier l&apos;authenticité
                 </p>
               </div>
 
-              <div className="text-center text-[10px] text-neutral-800 pt-1">
-                <p className="font-semibold">{settings.receipt_footer}</p>
-                <p className="text-[9px] mt-1 text-neutral-600">
+              <div className="text-center text-[11.5px] text-black pt-1">
+                <p className="font-bold">{settings.receipt_footer}</p>
+                <p className="text-[10.5px] mt-1 font-semibold text-slate-900">
                   {sale.synced ? 'Synchronisé' : 'Enregistré hors ligne'} · POS_TECH
                 </p>
               </div>

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Building2,
@@ -55,6 +55,7 @@ export const OnboardingWorkspacePage: React.FC = () => {
     activeTenant,
     subscription,
     trialStatus,
+    trialConfig,
     createTenant,
     updatePendingTenantPlan,
     refreshTrialStatus,
@@ -68,9 +69,12 @@ export const OnboardingWorkspacePage: React.FC = () => {
   );
 
   const [selectedPlan, setSelectedPlan] = useState<PublicPlanCode>('starter');
+  const [activationMode, setActivationMode] = useState<'trial' | 'approval'>(() =>
+    trialConfig.enabled ? 'trial' : 'approval'
+  );
   const [companyName, setCompanyName] = useState('');
   const [businessType, setBusinessType] = useState(BUSINESS_TYPES[0]);
-  const [email, setEmail] = useState(user?.email || '');
+  const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('+509 ');
   const [city, setCity] = useState('Port-au-Prince');
   const [currency, setCurrency] = useState(DEFAULT_CURRENCY);
@@ -80,21 +84,39 @@ export const OnboardingWorkspacePage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [checkingApproval, setCheckingApproval] = useState(false);
   const [changingPlan, setChangingPlan] = useState(false);
+  const [pendingError, setPendingError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirmLogout, setConfirmLogout] = useState(false);
+  const formSectionRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     syncPublicSaasPlansFromSupabase();
   }, []);
 
-  useEffect(() => {
-    if (user?.email) {
-      setEmail((prev) => prev || user.email);
-    }
-  }, [user?.email]);
-
   const currentPendingPlanCode = (subscription?.plan || activeTenant?.requested_plan || 'starter') as PublicPlanCode;
   const pendingPlanDef = plans.find((p) => p.code === currentPendingPlanCode) || plans[0];
+  const selectedPlanDef = plans.find((p) => p.code === selectedPlan) || plans[0];
+  const useIndependentTrial = activationMode === 'trial' && trialConfig.enabled;
+
+  useEffect(() => {
+    if (!trialConfig.enabled && activationMode === 'trial') {
+      setActivationMode('approval');
+    }
+  }, [trialConfig.enabled, activationMode]);
+
+  const handleSelectIndependentTrial = () => {
+    if (!trialConfig.enabled) return;
+    setActivationMode('trial');
+    setError(null);
+    formSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleSelectTariffPlan = (planCode: PublicPlanCode) => {
+    setSelectedPlan(planCode);
+    setActivationMode('approval');
+    setError(null);
+    formSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const handleCreateBlankSpace = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -124,16 +146,24 @@ export const OnboardingWorkspacePage: React.FC = () => {
         tax_rate: Math.max(0, Math.min(50, parseFloat(taxRate) || 0)),
         ownerUserId: user.id,
         ownerName: user.full_name,
-        plan: selectedPlan,
-        requireApproval: true,
-        blankWorkspace: true,
-        approvalNote: approvalNote.trim() || undefined,
+        plan: useIndependentTrial ? 'trial' : selectedPlan,
+        requireApproval: !useIndependentTrial,
+        blankWorkspace: !useIndependentTrial,
+        approvalNote: useIndependentTrial ? undefined : approvalNote.trim() || undefined,
       });
-      showToast(
-        'Demande envoyée au Super Admin',
-        'Votre espace vierge a été créé. Le Super Admin a reçu une notification et un e-mail de demande d’approbation.',
-        'success'
-      );
+      if (useIndependentTrial) {
+        showToast(
+          `Essai gratuit activé (${trialConfig.trial_days}j)`,
+          `Votre espace « ${companyName.trim()} » est immédiatement actif pour ${trialConfig.trial_days} jours.`,
+          'success'
+        );
+      } else {
+        showToast(
+          'Demande envoyée au Super Admin',
+          'Votre espace vierge a été créé. Le Super Admin a reçu une notification et un e-mail de demande d’approbation.',
+          'success'
+        );
+      }
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Impossible de créer votre espace pour le moment.'
@@ -178,6 +208,7 @@ export const OnboardingWorkspacePage: React.FC = () => {
 
   const handleSwitchPendingPlan = async (planCode: PublicPlanCode) => {
     if (!activeTenant) return;
+    setPendingError(null);
     setChangingPlan(true);
     try {
       await updatePendingTenantPlan(activeTenant.id, planCode);
@@ -270,15 +301,51 @@ export const OnboardingWorkspacePage: React.FC = () => {
               </div>
             </div>
 
-            {/* Tarifs / Plan Selection Grid */}
+            {/* Standalone Independent Free Trial Block (NOT part of Tarifs) */}
+            {trialConfig.enabled && (
+              <section className="rounded-3xl bg-white border-2 border-emerald-200 p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-5">
+                <div className="space-y-1.5 max-w-2xl">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-emerald-50 text-[#10B981] text-[11px] font-extrabold uppercase">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Essai gratuit indépendant · {trialConfig.trial_days} jours
+                  </span>
+                  <h2 className="text-lg font-extrabold text-[#071F49]">{trialConfig.title}</h2>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {trialConfig.description} ({formatPlanLimit(trialConfig.max_users, 'utilisateur', 'utilisateurs')} ·{' '}
+                    {formatPlanLimit(trialConfig.max_products, 'produit', 'produits')} ·{' '}
+                    {formatPlanLimit(trialConfig.max_stores, 'point de vente', 'points de vente')})
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSelectIndependentTrial}
+                  className={`px-5 py-3 rounded-xl text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 shrink-0 transition-colors ${
+                    useIndependentTrial
+                      ? 'bg-[#10B981] text-white shadow-md shadow-[#10B981]/25'
+                      : 'bg-emerald-50 hover:bg-[#10B981] text-[#10B981] hover:text-white border border-emerald-200'
+                  }`}
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>
+                    {useIndependentTrial
+                      ? `Essai sélectionné (${trialConfig.trial_days}j)`
+                      : `Démarrer l'essai gratuit (${trialConfig.trial_days}j)`}
+                  </span>
+                </button>
+              </section>
+            )}
+
+            {/* Tarifs / Plan Selection Grid (ALWAYS Super Admin Approval) */}
             <section className="space-y-4">
               <div className="flex flex-wrap items-end justify-between gap-2">
                 <div>
                   <h2 className="text-lg font-extrabold text-[#071F49]">
-                    1. Choisir un plan dans les tarifs
+                    {trialConfig.enabled
+                      ? 'Ou choisir un tarif (Approbation Super Admin obligatoire)'
+                      : '1. Choisir un tarif (Approbation Super Admin obligatoire)'}
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Tarifs, durées et quotas configurés en direct par l&apos;administration POS_TECH.
+                    Les formules Starter, Business et Premium sont indépendantes de l&apos;essai gratuit et activées après validation du Super Admin.
                   </p>
                 </div>
               </div>
@@ -286,13 +353,12 @@ export const OnboardingWorkspacePage: React.FC = () => {
               <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
                 {plans.map((plan) => {
                   const pv = formatPlanPriceDisplay(plan);
-                  const isSelected = selectedPlan === plan.code;
+                  const isSelected = !useIndependentTrial && selectedPlan === plan.code;
                   return (
-                    <button
+                    <div
                       key={plan.id}
-                      type="button"
-                      onClick={() => setSelectedPlan(plan.code)}
-                      className={`text-left rounded-3xl p-6 border-2 transition-all flex flex-col justify-between gap-5 ${
+                      onClick={() => handleSelectTariffPlan(plan.code)}
+                      className={`cursor-pointer text-left rounded-3xl p-6 border-2 transition-all flex flex-col justify-between gap-5 ${
                         isSelected
                           ? 'bg-white border-[#0866E9] shadow-xl shadow-[#0866E9]/10 ring-2 ring-[#0866E9]/20'
                           : 'bg-white border-slate-200 hover:border-[#0866E9]/50 shadow-xs'
@@ -333,6 +399,10 @@ export const OnboardingWorkspacePage: React.FC = () => {
                               <Clock className="w-3 h-3 text-[#0866E9]" />
                               {pv.durationSummary}
                             </span>
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-[#D97706]">
+                              <ShieldCheck className="w-3 h-3" />
+                              Approbation Super Admin
+                            </span>
                             {pv.dailyRateText && (
                               <span className="text-slate-500">{pv.dailyRateText}</span>
                             )}
@@ -357,30 +427,64 @@ export const OnboardingWorkspacePage: React.FC = () => {
                         </ul>
                       </div>
 
-                      <div
-                        className={`w-full py-2.5 rounded-xl text-center text-xs font-extrabold transition-colors ${
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectTariffPlan(plan.code);
+                        }}
+                        className={`w-full py-2.5 px-3 rounded-xl text-center text-xs font-extrabold transition-colors ${
                           isSelected
                             ? 'bg-[#0866E9] text-white'
-                            : 'bg-slate-100 text-[#071F49]'
+                            : 'bg-[#071B3B] hover:bg-[#0D2B5C] text-white'
                         }`}
                       >
-                        {isSelected ? `Plan ${plan.name} choisi` : `Choisir ${plan.name}`}
-                      </div>
-                    </button>
+                        Choisir {plan.name} (Approbation Super Admin)
+                      </button>
+                    </div>
                   );
                 })}
               </div>
             </section>
 
             {/* Blank Company Registration Form */}
-            <section className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-5">
-              <div>
-                <h2 className="text-lg font-extrabold text-[#071F49]">
-                  2. Configurer votre espace vierge (aucune donnée pré-remplie)
-                </h2>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  Votre entreprise démarrera avec 0 produit, 0 vente et 0 client. Le Super Admin vérifiera votre demande avant l&apos;ouverture de l&apos;accès.
-                </p>
+            <section
+              ref={formSectionRef}
+              className="bg-white rounded-3xl border border-slate-200 p-6 sm:p-8 shadow-sm space-y-5"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <h2 className="text-lg font-extrabold text-[#071F49]">
+                    {useIndependentTrial
+                      ? `2. Démarrer votre essai gratuit indépendant (${trialConfig.trial_days} jours)`
+                      : `2. Configurer votre espace vierge (${selectedPlanDef?.name || selectedPlan})`}
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    {useIndependentTrial
+                      ? `Accès immédiat pendant ${trialConfig.trial_days} jours avec votre propre espace isolé. Saisissez manuellement l'adresse e-mail de l'essai.`
+                      : 'Votre entreprise démarrera avec 0 produit, 0 vente et 0 client. Le Super Admin vérifiera votre demande avant l’ouverture de l’accès.'}
+                  </p>
+                </div>
+
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-extrabold ${
+                    useIndependentTrial
+                      ? 'bg-emerald-50 text-[#10B981]'
+                      : 'bg-blue-50 text-[#0866E9]'
+                  }`}
+                >
+                  {useIndependentTrial ? (
+                    <>
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Essai gratuit ({trialConfig.trial_days}j)</span>
+                    </>
+                  ) : (
+                    <>
+                      <Clock className="w-3.5 h-3.5" />
+                      <span>Tarif {selectedPlanDef?.name || selectedPlan} · Approbation Super Admin</span>
+                    </>
+                  )}
+                </span>
               </div>
 
               <form onSubmit={handleCreateBlankSpace} noValidate className="space-y-4">
@@ -421,13 +525,15 @@ export const OnboardingWorkspacePage: React.FC = () => {
 
                   <div>
                     <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Adresse e-mail professionnelle <RequiredMark />
+                      {useIndependentTrial ? "Adresse e-mail de l'essai gratuit" : 'Adresse e-mail professionnelle'}{' '}
+                      <RequiredMark />
                     </label>
                     <div className="relative">
                       <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                       <input
                         type="email"
                         required
+                        autoComplete="off"
                         placeholder="contact@monentreprise.com"
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
@@ -492,18 +598,20 @@ export const OnboardingWorkspacePage: React.FC = () => {
                     </div>
                   </div>
 
-                  <div className="sm:col-span-2 lg:col-span-3">
-                    <label className="block text-xs font-semibold text-slate-600 mb-1">
-                      Message ou référence de paiement pour le Super Admin (optionnel)
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="Ex : Référence MonCash / NatCash, ou précision sur votre commerce..."
-                      value={approvalNote}
-                      onChange={(e) => setApprovalNote(e.target.value)}
-                      className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
-                    />
-                  </div>
+                  {!useIndependentTrial && (
+                    <div className="sm:col-span-2 lg:col-span-3">
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                        Message ou référence de paiement pour le Super Admin (optionnel)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ex : Référence MonCash / NatCash, ou précision sur votre commerce..."
+                        value={approvalNote}
+                        onChange={(e) => setApprovalNote(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 {error && (
@@ -514,18 +622,38 @@ export const OnboardingWorkspacePage: React.FC = () => {
 
                 <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100">
                   <div className="text-xs text-slate-500">
-                    Formule sélectionnée :{' '}
-                    <strong className="text-[#0866E9] uppercase">{selectedPlan}</strong>
+                    {useIndependentTrial ? (
+                      <>
+                        Mode actif :{' '}
+                        <strong className="text-[#10B981]">
+                          Essai gratuit indépendant ({trialConfig.trial_days} jours)
+                        </strong>
+                      </>
+                    ) : (
+                      <>
+                        Formule sélectionnée :{' '}
+                        <strong className="text-[#0866E9] uppercase">{selectedPlan}</strong>
+                        {' · '}
+                        <span className="font-semibold text-[#071F49]">Approbation Super Admin</span>
+                      </>
+                    )}
                   </div>
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#0866E9] hover:bg-[#0754C4] disabled:opacity-60 text-white text-sm font-extrabold shadow-md shadow-[#0866E9]/25 transition-colors"
+                    className={`inline-flex items-center gap-2 px-6 py-3 rounded-xl disabled:opacity-60 text-white text-sm font-extrabold shadow-md transition-colors ${
+                      useIndependentTrial
+                        ? 'bg-[#10B981] hover:bg-[#059669] shadow-[#10B981]/25'
+                        : 'bg-[#0866E9] hover:bg-[#0754C4] shadow-[#0866E9]/25'
+                    }`}
                   >
+                    {useIndependentTrial && <Sparkles className="w-4 h-4" />}
                     <span>
                       {submitting
-                        ? 'Création de votre espace vierge...'
-                        : 'Valider mon plan et demander l’approbation'}
+                        ? 'Création de votre espace...'
+                        : useIndependentTrial
+                          ? `Démarrer l'essai gratuit (${trialConfig.trial_days}j)`
+                          : 'Valider mon tarif et demander l’approbation'}
                     </span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
@@ -581,40 +709,53 @@ export const OnboardingWorkspacePage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Allow switching plan while pending */}
+              {/* Allow switching tariff plan while awaiting Super Admin approval (NO trial on tariffs) */}
               <div className="space-y-2.5">
                 <p className="text-xs font-bold text-[#071F49]">
-                  Modifier votre choix de plan avant approbation :
+                  Modifier le tarif demandé avant approbation du Super Admin :
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                   {plans.map((p) => {
                     const pv = formatPlanPriceDisplay(p);
                     const active = currentPendingPlanCode === p.code;
                     return (
-                      <button
+                      <div
                         key={p.id}
-                        type="button"
-                        disabled={changingPlan || active}
-                        onClick={() => handleSwitchPendingPlan(p.code)}
-                        className={`p-3 rounded-xl border text-left transition-colors ${
+                        className={`p-3 rounded-xl border text-left flex flex-col justify-between gap-2.5 transition-colors ${
                           active
                             ? 'bg-blue-50 border-[#0866E9] text-[#071F49]'
-                            : 'bg-white border-slate-200 hover:border-[#0866E9]/50'
+                            : 'bg-white border-slate-200'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-extrabold">{p.name}</span>
-                          {active && <CheckCircle2 className="w-3.5 h-3.5 text-[#0866E9]" />}
+                        <div>
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-xs font-extrabold">{p.name}</span>
+                            {active && <CheckCircle2 className="w-3.5 h-3.5 text-[#0866E9]" />}
+                          </div>
+                          <p className="text-xs font-bold text-[#0866E9] mt-1">
+                            {pv.primary}
+                            {pv.period && pv.isConfigured ? ` ${pv.period}` : ''}
+                          </p>
+                          <p className="text-[10px] text-slate-500">{pv.durationSummary}</p>
                         </div>
-                        <p className="text-xs font-bold text-[#0866E9] mt-1">
-                          {pv.primary}
-                          {pv.period && pv.isConfigured ? ` ${pv.period}` : ''}
-                        </p>
-                        <p className="text-[10px] text-slate-500">{pv.durationSummary}</p>
-                      </button>
+
+                        <button
+                          type="button"
+                          disabled={changingPlan || active}
+                          onClick={() => handleSwitchPendingPlan(p.code)}
+                          className="w-full py-1.5 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-55 text-[11px] font-bold text-[#071F49]"
+                        >
+                          {active ? 'Plan actuel (attente)' : 'Choisir pour approbation'}
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
+                {pendingError && (
+                  <p className="text-xs font-semibold text-[#EF4444] bg-red-50 border border-red-200 rounded-xl px-3 py-2">
+                    {pendingError}
+                  </p>
+                )}
               </div>
 
               <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-3 text-xs text-slate-600 flex items-start gap-2.5">

@@ -13,11 +13,15 @@ import { CURRENCY_SYMBOLS } from '../utils/currencies';
 import { generateUuid } from '../utils/formatters';
 import { DEFAULT_MOBILE_MONEY_FEES } from '../utils/mobileMoney';
 import { syncPublicSaasPlansFromSupabase } from '../utils/saasPlans';
+import {
+  getSavedIndependentTrialConfig,
+  syncIndependentTrialConfigFromSupabase,
+  type IndependentTrialConfig,
+} from '../utils/trialConfig';
 import { isValidEmail } from '../utils/validators';
 import {
   evaluateTrialStatus,
   getMonotonicEffectiveNowMs,
-  TRIAL_DURATION_MS,
   type EvaluatedTrialStatus,
 } from '../utils/trialSecurity';
 import { generateSmartTenantAlerts } from '../services/smartAlertService';
@@ -50,12 +54,13 @@ interface TenantContextValue {
     tax_rate: number;
     ownerUserId: string;
     ownerName?: string;
-    plan?: PublicPlanCode;
+    plan?: PublicPlanCode | 'trial';
     requireApproval?: boolean;
     approvalNote?: string;
     blankWorkspace?: boolean;
   }) => Promise<Tenant>;
   updatePendingTenantPlan: (tenantId: string, plan: PublicPlanCode) => Promise<void>;
+  trialConfig: IndependentTrialConfig;
   isOnline: boolean;
   simulatedOffline: boolean;
   setSimulatedOffline: (val: boolean) => void;
@@ -80,6 +85,21 @@ export const TenantProvider: React.FC<{
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<string>(() => getLastSyncAt());
   const [serverClockOffsetMs, setServerClockOffsetMs] = useState<number>(0);
+  const [trialConfig, setTrialConfig] = useState<IndependentTrialConfig>(() =>
+    getSavedIndependentTrialConfig()
+  );
+
+  useEffect(() => {
+    const onTrialCfgChange = (e: Event) => {
+      const detail = (e as CustomEvent<IndependentTrialConfig>).detail;
+      if (detail) setTrialConfig(detail);
+    };
+    window.addEventListener('pos-tech-trial-config-changed', onTrialCfgChange);
+    syncIndependentTrialConfigFromSupabase().then(setTrialConfig);
+    return () => {
+      window.removeEventListener('pos-tech-trial-config-changed', onTrialCfgChange);
+    };
+  }, []);
 
   const activeProfile = useLiveQuery(
     async () => (activeUserId ? await db.profiles.get(activeUserId) : null),
@@ -212,12 +232,15 @@ export const TenantProvider: React.FC<{
     [resolvedTenantId]
   );
 
+  const trialDaysConfigured = trialConfig.trial_days || 7;
+
   const trialStatus: EvaluatedTrialStatus = desktopMode
     ? {
         isTrial: false,
         isPendingApproval: false,
         isExpired: false,
         isSuspended: false,
+        trialDays: trialDaysConfigured,
         daysRemaining: 3650,
         hoursRemaining: 3650 * 24,
         trialEndsAtIso: null,
@@ -227,7 +250,8 @@ export const TenantProvider: React.FC<{
         activeTenant,
         subscription,
         isPlatformSuperAdminEmail(activeProfile?.email),
-        serverClockOffsetMs
+        serverClockOffsetMs,
+        trialDaysConfigured
       );
 
   const refreshTrialStatus = useCallback(async () => {
@@ -367,7 +391,7 @@ export const TenantProvider: React.FC<{
       tax_rate: number;
       ownerUserId: string;
       ownerName?: string;
-      plan?: PublicPlanCode;
+      plan?: PublicPlanCode | 'trial';
       requireApproval?: boolean;
       approvalNote?: string;
       blankWorkspace?: boolean;
@@ -383,12 +407,24 @@ export const TenantProvider: React.FC<{
       }
 
       const symbols = CURRENCY_SYMBOLS;
-      const chosenPlan: PublicPlanCode = input.plan || 'starter';
+      const rawPlan = input.plan;
+      const isIndependentTrial = rawPlan === 'trial';
+      const chosenPlan: PublicPlanCode = isIndependentTrial ? 'starter' : rawPlan || 'starter';
+      const rpcPlanArg = isIndependentTrial ? 'trial' : chosenPlan;
 
       const ownerProfile = await db.profiles.get(input.ownerUserId);
       const isSuper = isPlatformSuperAdminEmail(ownerProfile?.email);
-      const needsApproval = Boolean(input.requireApproval && !isSuper);
+      // Tariffs ALWAYS go through Super Admin approval; only independent trial ('trial') runs without approval
+      const needsApproval = isIndependentTrial ? false : Boolean(input.requireApproval !== false && !isSuper);
       const keepBlank = Boolean(input.blankWorkspace || needsApproval);
+
+      const latestTrialCfg = await syncIndependentTrialConfigFromSupabase();
+      if (isIndependentTrial && !isSuper && !latestTrialCfg.enabled) {
+        throw new Error(
+          "L’essai gratuit indépendant est actuellement désactivé par l’administrateur. Veuillez choisir une formule tarifaire."
+        );
+      }
+      const planDef = await db.saasPlans.where('code').equals(chosenPlan).first();
 
       const supabase = getSupabaseClient();
       if (supabase && isOnline) {
@@ -403,7 +439,7 @@ export const TenantProvider: React.FC<{
             p_currency: input.currency,
             p_currency_symbol: symbols[input.currency] || input.currency,
             p_tax_rate: input.tax_rate,
-            p_plan: chosenPlan,
+            p_plan: rpcPlanArg,
           });
           if (rpcRes.error && rpcRes.error.message.includes('p_plan')) {
             rpcRes = await supabase.rpc('bootstrap_tenant_for_user', {
@@ -507,7 +543,7 @@ export const TenantProvider: React.FC<{
           const existingSubs = await db.subscriptions.where('tenant_id').anyOf(memberTenantIds).toArray();
           if (existingSubs.some((s) => s.status === 'trialing')) {
             throw new Error(
-              'Vous bénéficiez déjà d’un essai gratuit de 7 jours ou votre période d’essai a déjà été utilisée.'
+              'Vous bénéficiez déjà d’un essai gratuit ou votre période d’essai a déjà été utilisée.'
             );
           }
         }
@@ -515,10 +551,9 @@ export const TenantProvider: React.FC<{
 
       const { effectiveNowMs } = getMonotonicEffectiveNowMs(serverClockOffsetMs);
       const now = new Date(effectiveNowMs).toISOString();
-      const trialEndIso = new Date(effectiveNowMs + TRIAL_DURATION_MS).toISOString();
+      const trialEndIso = new Date(effectiveNowMs + latestTrialCfg.trial_days * 86_400_000).toISOString();
       const paidEndIso = new Date(effectiveNowMs + 365 * 86400_000).toISOString();
 
-      const planDef = await db.saasPlans.where('code').equals(chosenPlan).first();
       const planDays = Math.max(1, planDef?.duration_days || 30);
       const planEndIso = new Date(effectiveNowMs + planDays * 86400_000).toISOString();
 
@@ -541,10 +576,10 @@ export const TenantProvider: React.FC<{
         city: input.city,
         country: 'Haïti',
         status: isSuper ? 'active' : needsApproval ? 'pending_approval' : 'trial',
-        license_key: `POSTECH-${chosenPlan.toUpperCase()}-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
+        license_key: `POSTECH-${(isIndependentTrial ? 'TRIAL' : chosenPlan).toUpperCase()}-${new Date().getFullYear()}-${Math.floor(1000 + Math.random() * 9000)}`,
         owner_user_id: input.ownerUserId,
         owner_name: input.ownerName?.trim() || ownerProfile?.full_name || cleanEmail.split('@')[0],
-        requested_plan: chosenPlan,
+        requested_plan: isIndependentTrial ? undefined : chosenPlan,
         approval_note: input.approvalNote?.trim() || undefined,
         created_at: now,
         updated_at: now,
@@ -572,10 +607,10 @@ export const TenantProvider: React.FC<{
         tenant_id: tenantId,
         plan: chosenPlan,
         status: isSuper ? 'active' : needsApproval ? 'pending_approval' : 'trialing',
-        monthly_price: planDef?.monthly_price ?? 0,
-        max_users: planDef?.max_users ?? 9999,
-        max_products: planDef?.max_products ?? 999999,
-        max_stores: planDef?.max_stores ?? 9999,
+        monthly_price: isIndependentTrial ? 0 : planDef?.monthly_price ?? 0,
+        max_users: (isIndependentTrial ? latestTrialCfg.max_users : planDef?.max_users) ?? 9999,
+        max_products: (isIndependentTrial ? latestTrialCfg.max_products : planDef?.max_products) ?? 999999,
+        max_stores: (isIndependentTrial ? latestTrialCfg.max_stores : planDef?.max_stores) ?? 9999,
         starts_at: now,
         trial_ends_at: isSuper || needsApproval ? undefined : trialEndIso,
         expires_at: isSuper ? paidEndIso : needsApproval ? planEndIso : trialEndIso,
@@ -747,6 +782,7 @@ export const TenantProvider: React.FC<{
         switchTenant,
         createTenant,
         updatePendingTenantPlan,
+        trialConfig,
         isOnline,
         simulatedOffline,
         setSimulatedOffline,

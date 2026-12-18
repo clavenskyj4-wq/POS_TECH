@@ -62,6 +62,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { ProductImage } from '../components/common/ProductImage';
 import { Modal } from '../components/common/Modal';
 import { ConfirmModal } from '../components/common/ConfirmModal';
+import { QuickAddFkButton, QuickCustomerModal } from '../components/common/QuickEntityModals';
 import { PaymentModal } from '../components/pos/PaymentModal';
 import { completeSale, type CheckoutPaymentLine } from '../services/posService';
 import { DEFAULT_CURRENCY, getCurrencySymbol } from '../utils/currencies';
@@ -129,6 +130,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [confirmClearCart, setConfirmClearCart] = useState(false);
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -473,13 +475,13 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
     }
   };
 
-  const MiniBars = () => (
-    <div className="flex items-end gap-1 h-9 opacity-45">
+  const MiniBars = ({ barClass = 'bg-white' }: { barClass?: string }) => (
+    <div className="flex items-end gap-1 h-9">
       {[32, 48, 40, 62, 54, 78, 95].map((h, i) => (
         <span
           key={i}
           style={{ height: `${h}%` }}
-          className="w-1.5 rounded-t bg-white/80"
+          className={`w-1.5 rounded-t ${barClass}`}
         />
       ))}
     </div>
@@ -646,64 +648,64 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
         </div>
       </div>
 
-      {/* 4 Gradient KPI Cards with guaranteed-opaque sRGB backgrounds */}
+      {/* 4 Solid Opaque KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="rounded-2xl kpi-card-blue text-white p-5 shadow-sm flex items-end justify-between">
+        <div className="rounded-2xl kpi-card-blue text-white p-5 shadow-md border border-[#044FC1] flex items-end justify-between">
           <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-              <TrendingUp className="w-5 h-5" />
+            <div className="w-11 h-11 rounded-xl bg-[#044FC1] border border-[#38BDF8] flex items-center justify-center shrink-0">
+              <TrendingUp className="w-5 h-5 text-white" />
             </div>
             <div>
-              <p className="text-xs font-medium text-blue-100">Ventes Totales</p>
-              <p className="text-2xl font-extrabold tabular-nums mt-0.5">
+              <p className="text-xs font-semibold text-white">Ventes Totales</p>
+              <p className="text-2xl font-extrabold tabular-nums text-white mt-0.5">
                 {formatCurrency(kpis.totalRevenue, currency)}
               </p>
-              <p className="text-xs font-semibold text-emerald-300 mt-1">↑ +12.5%</p>
+              <p className="text-xs font-bold text-[#A7F3D0] mt-1">↑ +12.5%</p>
             </div>
           </div>
-          <MiniBars />
+          <MiniBars barClass="bg-[#BAE6FD]" />
         </div>
 
-        <div className="rounded-2xl kpi-card-emerald text-white p-5 shadow-sm flex items-end justify-between">
+        <div className="rounded-2xl kpi-card-emerald text-white p-5 shadow-md border border-[#047857] flex items-end justify-between">
           <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-              <Receipt className="w-5 h-5" />
+            <div className="w-11 h-11 rounded-xl bg-[#047857] border border-[#6EE7B7] flex items-center justify-center shrink-0">
+              <Receipt className="w-5 h-5 text-white" />
             </div>
             <div>
-              <p className="text-xs font-medium text-emerald-100">Transactions</p>
-              <p className="text-2xl font-extrabold tabular-nums mt-0.5">{formatNumber(kpis.txCount)}</p>
-              <p className="text-xs font-semibold text-emerald-200 mt-1">↑ +8.7%</p>
+              <p className="text-xs font-semibold text-white">Transactions</p>
+              <p className="text-2xl font-extrabold tabular-nums text-white mt-0.5">{formatNumber(kpis.txCount)}</p>
+              <p className="text-xs font-bold text-[#D1FAE5] mt-1">↑ +8.7%</p>
             </div>
           </div>
-          <MiniBars />
+          <MiniBars barClass="bg-[#A7F3D0]" />
         </div>
 
-        <div className="rounded-2xl kpi-card-purple text-white p-5 shadow-sm flex items-end justify-between">
+        <div className="rounded-2xl kpi-card-purple text-white p-5 shadow-md border border-[#4E24B3] flex items-end justify-between">
           <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-              <Package className="w-5 h-5" />
+            <div className="w-11 h-11 rounded-xl bg-[#4E24B3] border border-[#C4B5FD] flex items-center justify-center shrink-0">
+              <Package className="w-5 h-5 text-white" />
             </div>
             <div>
-              <p className="text-xs font-medium text-purple-100">Produits Vendus</p>
-              <p className="text-2xl font-extrabold tabular-nums mt-0.5">{formatNumber(kpis.unitsSold)}</p>
-              <p className="text-xs font-semibold text-purple-200 mt-1">↑ +15.2%</p>
+              <p className="text-xs font-semibold text-white">Produits Vendus</p>
+              <p className="text-2xl font-extrabold tabular-nums text-white mt-0.5">{formatNumber(kpis.unitsSold)}</p>
+              <p className="text-xs font-bold text-[#EDE9FE] mt-1">↑ +15.2%</p>
             </div>
           </div>
-          <MiniBars />
+          <MiniBars barClass="bg-[#DDD6FE]" />
         </div>
 
-        <div className="rounded-2xl kpi-card-amber text-white p-5 shadow-sm flex items-end justify-between">
+        <div className="rounded-2xl kpi-card-amber text-white p-5 shadow-md border border-[#B45309] flex items-end justify-between">
           <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
-              <Users className="w-5 h-5" />
+            <div className="w-11 h-11 rounded-xl bg-[#B45309] border border-[#FDE68A] flex items-center justify-center shrink-0">
+              <Users className="w-5 h-5 text-white" />
             </div>
             <div>
-              <p className="text-xs font-medium text-amber-100">Clients Actifs</p>
-              <p className="text-2xl font-extrabold tabular-nums mt-0.5">{formatNumber(kpis.activeClients)}</p>
-              <p className="text-xs font-semibold text-amber-100 mt-1">↑ +11.1%</p>
+              <p className="text-xs font-semibold text-white">Clients Actifs</p>
+              <p className="text-2xl font-extrabold tabular-nums text-white mt-0.5">{formatNumber(kpis.activeClients)}</p>
+              <p className="text-xs font-bold text-[#FEF3C7] mt-1">↑ +11.1%</p>
             </div>
           </div>
-          <MiniBars />
+          <MiniBars barClass="bg-[#FDE68A]" />
         </div>
       </div>
 
@@ -1169,19 +1171,26 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
             {/* Cart & Actions Panel */}
             <div className="md:col-span-5 flex flex-col justify-between p-3 bg-white dark:bg-[#111B2E]">
               <div className="pb-2 mb-1.5 border-b border-slate-100">
-                <select
-                  value={selectedCustomerId}
-                  onChange={(e) => setSelectedCustomerId(e.target.value)}
-                  aria-label="Sélectionner un client pour la caisse rapide"
-                  className="w-full rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-[#071F49] focus:outline-none focus:ring-2 focus:ring-[#0875F9]"
-                >
-                  <option value="">Client comptoir (anonyme)</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.full_name} {c.credit_authorized ? '★ Crédit' : ''}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={selectedCustomerId}
+                    onChange={(e) => setSelectedCustomerId(e.target.value)}
+                    aria-label="Sélectionner un client pour la caisse rapide"
+                    className="flex-1 min-w-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-[#071F49] focus:outline-none focus:ring-2 focus:ring-[#0875F9]"
+                  >
+                    <option value="">Client comptoir (anonyme)</option>
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.full_name} {c.credit_authorized ? '★ Crédit' : ''}
+                      </option>
+                    ))}
+                  </select>
+                  <QuickAddFkButton
+                    onClick={() => setQuickCustomerOpen(true)}
+                    title="Ajouter un nouveau client"
+                    label="Ajouter"
+                  />
+                </div>
               </div>
               <div className="flex-1 overflow-y-auto max-h-[160px]">
                 <div className="grid grid-cols-12 text-[10px] font-bold text-slate-400 pb-1.5 border-b border-slate-100">
@@ -1678,6 +1687,12 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           )}
         </div>
       </Modal>
+
+      <QuickCustomerModal
+        isOpen={quickCustomerOpen}
+        onClose={() => setQuickCustomerOpen(false)}
+        onCreated={(customer) => setSelectedCustomerId(customer.id)}
+      />
     </div>
   );
 };

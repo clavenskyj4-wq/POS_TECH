@@ -507,8 +507,8 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
           )}
         </div>
 
-        {/* Navigation with subtle scrollbar on transparent background */}
-        <nav className="sidebar-scrollbar flex-1 min-h-0 px-2.5 pt-2.5 pb-6 space-y-1 overflow-y-auto overscroll-contain">
+        {/* Navigation with wide high-contrast scrollbar */}
+        <nav className="sidebar-scrollbar flex-1 min-h-0 px-2.5 pt-2.5 pb-10 space-y-1 overflow-y-auto overscroll-contain">
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeModule === item.id;
@@ -611,7 +611,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
     <div className="app-theme-scope min-h-screen flex bg-[#F3F6FB] dark:bg-[#0B1220] text-[#071F49] dark:text-slate-100 overflow-x-clip transition-colors duration-200">
       {/* Desktop Transparent Sidebar */}
       <aside
-        className={`hidden lg:flex lg:flex-col shrink-0 sticky top-0 h-dvh max-h-screen z-30 bg-transparent overflow-hidden transition-all duration-200 ${
+        className={`hidden lg:flex lg:flex-col shrink-0 sticky top-0 h-dvh max-h-dvh z-30 bg-transparent overflow-hidden transition-all duration-200 ${
           sidebarCollapsed ? 'w-[76px]' : 'w-[252px]'
         }`}
       >
@@ -878,14 +878,14 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
               title={isDark ? 'Passer en mode clair' : 'Passer en mode sombre'}
               aria-label={isDark ? 'Passer en mode clair' : 'Passer en mode sombre'}
               aria-pressed={isDark}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100 dark:bg-[#1D2D49] hover:bg-slate-200/80 dark:hover:bg-[#243656] border border-slate-200 dark:border-slate-700 text-xs font-bold text-[#071F49] dark:text-slate-100 transition-colors whitespace-nowrap shrink-0"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 dark:bg-[#1D2D49] hover:bg-slate-200/80 dark:hover:bg-[#243656] border border-slate-300 dark:border-slate-600 text-xs font-bold text-[#071F49] dark:text-slate-100 transition-colors whitespace-nowrap shrink-0"
             >
               {isDark ? (
                 <Sun className="w-4 h-4 text-amber-400 shrink-0" />
               ) : (
                 <Moon className="w-4 h-4 text-[#0875F9] shrink-0" />
               )}
-              <span className="hidden 2xl:inline">{isDark ? 'Mode clair' : 'Mode sombre'}</span>
+              <span className="hidden sm:inline">{isDark ? 'Mode clair' : 'Mode sombre'}</span>
             </button>
 
             {!desktopMode && <PWAInstallButton />}
@@ -1132,13 +1132,13 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
           </div>
         )}
 
-        {/* 7-Day Free Trial Status Banner */}
+        {/* Dynamic Free Trial Status Banner */}
         {!desktopMode && trialStatus.isTrial && !trialStatus.isExpired && !isPlatformOwner && (
           <div className="bg-[#071B3B] text-white px-4 lg:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs border-b border-white/10">
             <div className="flex items-center gap-2">
               <Clock className="w-4 h-4 text-[#38BDF8] shrink-0" />
               <span>
-                <strong>Essai gratuit de 7 jours actif</strong> — il vous reste{' '}
+                <strong>Essai gratuit de {trialStatus.trialDays} jours actif</strong> — il vous reste{' '}
                 <strong className="text-[#38BDF8] tabular-nums">
                   {trialStatus.daysRemaining} jour(s) ({trialStatus.hoursRemaining} h)
                 </strong>
@@ -1157,7 +1157,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
         )}
 
         {/* Page Viewport or Locked Expired Trial Screen */}
-        <main className="flex-1 p-3 sm:p-4 lg:p-6 pb-24 lg:pb-6 overflow-x-hidden">
+        <main className="flex-1 p-3 sm:p-4 lg:p-6 pb-28 lg:pb-12 overflow-x-hidden">
           {!desktopMode && trialStatus.isExpired && !isPlatformOwner ? (
             <div className="max-w-xl mx-auto my-10 bg-white rounded-3xl border border-slate-200 p-8 text-center shadow-sm space-y-5">
               <div className="w-14 h-14 rounded-2xl bg-red-50 text-[#EF4444] flex items-center justify-center mx-auto">
@@ -1167,14 +1167,14 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
                 <h1 className="text-2xl font-extrabold text-[#071F49]">
                   {trialStatus.isSuspended
                     ? 'Accès entreprise suspendu'
-                    : 'Période d’essai gratuit de 7 jours expirée'}
+                    : `Période d’essai gratuit de ${trialStatus.trialDays} jours expirée`}
                 </h1>
                 <p className="text-sm text-slate-600 leading-relaxed">
                   {trialStatus.clockTamperDetected
-                    ? 'Une incohérence d’horloge système a été détectée. L’essai gratuit de 7 jours pour cet espace est désormais terminé.'
+                    ? `Une incohérence d’horloge système a été détectée. L’essai gratuit de ${trialStatus.trialDays} jours pour cet espace est désormais terminé.`
                     : trialStatus.isSuspended
                       ? 'Votre entreprise est actuellement suspendue par l’administration de POS_TECH.'
-                      : 'Votre essai gratuit de 7 jours sur POS_TECH est arrivé à échéance. Toutes vos données restent en sécurité.'}
+                      : `Votre essai gratuit de ${trialStatus.trialDays} jours sur POS_TECH est arrivé à échéance. Toutes vos données restent en sécurité.`}
                 </p>
                 <p className="text-xs font-semibold text-slate-500">
                   Pour activer votre abonnement complet, contactez l’administrateur :{' '}

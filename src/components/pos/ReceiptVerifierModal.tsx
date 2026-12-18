@@ -153,32 +153,32 @@ export const ReceiptVerifierModal: React.FC<ReceiptVerifierModalProps> = ({
             </div>
 
             {result.payload && (
-              <div className="rounded-xl bg-white/80 border border-black/10 p-3 grid grid-cols-2 gap-2 text-xs">
+              <div className="rounded-xl bg-white border border-slate-300 p-3.5 grid grid-cols-2 gap-2.5 text-[13px]">
                 <div>
-                  <span className="text-slate-500">N° Document :</span>
+                  <span className="text-xs font-semibold text-slate-700">N° Document :</span>
                   <p className="font-mono font-bold text-[#071F49]">{result.payload.r}</p>
                 </div>
                 <div>
-                  <span className="text-slate-500">Sceau Sécurité :</span>
-                  <p className="font-mono font-bold text-[#0875F9]">{result.payload.s}</p>
+                  <span className="text-xs font-semibold text-slate-700">Sceau Sécurité :</span>
+                  <p className="font-mono font-bold text-[#044FC1]">{result.payload.s}</p>
                 </div>
                 <div>
-                  <span className="text-slate-500">Entreprise :</span>
+                  <span className="text-xs font-semibold text-slate-700">Entreprise :</span>
                   <p className="font-bold text-[#071F49]">{result.payload.n}</p>
                 </div>
                 <div>
-                  <span className="text-slate-500">Montant certifié :</span>
+                  <span className="text-xs font-semibold text-slate-700">Montant certifié :</span>
                   <p className="font-extrabold text-[#071F49] tabular-nums">
                     {result.payload.m} {result.payload.c}
                   </p>
                 </div>
                 <div>
-                  <span className="text-slate-500">Date d&apos;émission :</span>
-                  <p className="font-semibold">{formatDateTime(result.payload.dt)}</p>
+                  <span className="text-xs font-semibold text-slate-700">Date d&apos;émission :</span>
+                  <p className="font-semibold text-slate-900">{formatDateTime(result.payload.dt)}</p>
                 </div>
                 <div>
-                  <span className="text-slate-500">Émis par :</span>
-                  <p className="font-semibold">{result.payload.a}</p>
+                  <span className="text-xs font-semibold text-slate-700">Émis par :</span>
+                  <p className="font-semibold text-slate-900">{result.payload.a}</p>
                 </div>
               </div>
             )}

@@ -173,12 +173,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
       setError(missingErr);
       return;
     }
+    if (!identifier.trim()) {
+      setError("Veuillez saisir votre e-mail ou votre nom d'utilisateur.");
+      return;
+    }
+    if (!password || !password.trim()) {
+      setError('Veuillez saisir votre mot de passe.');
+      return;
+    }
     try {
       if (supaReady) {
-        if (!password.trim()) {
-          setError('Veuillez saisir votre mot de passe.');
-          return;
-        }
         try {
           const { email: signedEmail } = await signInWithSupabase(identifier, password);
           await finalizePendingTenantIfAny();
@@ -501,7 +505,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
           <div>
             <div className="flex items-center justify-between gap-2 mb-1">
               <label className="block text-xs font-semibold text-slate-600">
-                Mot de passe {(supaReady || desktopMode) && <RequiredMark />}
+                Mot de passe <RequiredMark />
               </label>
               <button
                 type="button"
@@ -516,7 +520,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
               <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type={showPassword ? 'text' : 'password'}
-                required={supaReady}
+                required
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
@@ -666,11 +670,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({ redirectTo = '/app' }) => 
               Nouveau sur POS_TECH ?{' '}
               <button
                 type="button"
-                onClick={() => navigateTo('/inscription')}
-                title="Créer un compte administrateur et démarrer votre essai gratuit de 7 jours"
+                onClick={() => navigateTo('/inscription?mode=trial')}
+                title="Créer un compte administrateur et démarrer votre essai gratuit indépendant"
                 className="font-bold text-[#0866E9] hover:underline"
               >
-                Essai gratuit 7 jours · Créer mon entreprise
+                Essai gratuit · Créer mon entreprise
               </button>
             </div>
           </>

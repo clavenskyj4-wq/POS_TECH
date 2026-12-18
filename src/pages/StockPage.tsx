@@ -32,6 +32,13 @@ import { Modal } from '../components/common/Modal';
 import { ConfirmModal } from '../components/common/ConfirmModal';
 import { PhoneInput } from '../components/common/PhoneInput';
 import {
+  QuickAddFkButton,
+  QuickCategoryModal,
+  QuickProductModal,
+  QuickStoreModal,
+  QuickSupplierModal,
+} from '../components/common/QuickEntityModals';
+import {
   adjustBatchRemainingQty,
   adjustProductStock,
   cancelInventoryCount,
@@ -145,6 +152,12 @@ export const StockPage: React.FC<StockPageProps> = ({ onNavigatePurchases }) => 
   const [trfLines, setTrfLines] = useState<Array<{ productId: string; quantity: string }>>([]);
   const [trfError, setTrfError] = useState<string | null>(null);
   const [cancelTransferTarget, setCancelTransferTarget] = useState<StockTransfer | null>(null);
+  const [quickProductTarget, setQuickProductTarget] = useState<
+    { type: 'batch' } | { type: 'transfer'; idx: number } | null
+  >(null);
+  const [quickSupplierOpen, setQuickSupplierOpen] = useState(false);
+  const [quickCategoryOpen, setQuickCategoryOpen] = useState(false);
+  const [quickStoreTarget, setQuickStoreTarget] = useState<'from' | 'to' | null>(null);
 
   const products =
     useLiveQuery(
@@ -1657,23 +1670,29 @@ export const StockPage: React.FC<StockPageProps> = ({ onNavigatePurchases }) => 
             <label className="block text-xs font-semibold text-slate-600 mb-1">
               Produit <RequiredMark />
             </label>
-            <select
-              required
-              value={batchProdId}
-              onChange={(e) => {
-                setBatchProdId(e.target.value);
-                const p = products.find((pr) => pr.id === e.target.value);
-                if (p) setBatchCostInput(String(p.purchase_price));
-              }}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              <option value="">Sélectionner un produit...</option>
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.sku})
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-2">
+              <select
+                required
+                value={batchProdId}
+                onChange={(e) => {
+                  setBatchProdId(e.target.value);
+                  const p = products.find((pr) => pr.id === e.target.value);
+                  if (p) setBatchCostInput(String(p.purchase_price));
+                }}
+                className="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+              >
+                <option value="">Sélectionner un produit...</option>
+                {products.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.sku})
+                  </option>
+                ))}
+              </select>
+              <QuickAddFkButton
+                onClick={() => setQuickProductTarget({ type: 'batch' })}
+                title="Créer un nouveau produit sans fermer le lot"
+              />
+            </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
@@ -1728,18 +1747,24 @@ export const StockPage: React.FC<StockPageProps> = ({ onNavigatePurchases }) => 
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">Fournisseur (optionnel)</label>
-            <select
-              value={batchSupplierId}
-              onChange={(e) => setBatchSupplierId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              <option value="">Aucun fournisseur lié</option>
-              {suppliers.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-2">
+              <select
+                value={batchSupplierId}
+                onChange={(e) => setBatchSupplierId(e.target.value)}
+                className="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+              >
+                <option value="">Aucun fournisseur lié</option>
+                {suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+              <QuickAddFkButton
+                onClick={() => setQuickSupplierOpen(true)}
+                title="Ajouter un nouveau fournisseur sans fermer ce lot"
+              />
+            </div>
           </div>
           <label className="flex items-center gap-2 text-xs font-semibold text-[#071F49] cursor-pointer">
             <input
@@ -1845,18 +1870,24 @@ export const StockPage: React.FC<StockPageProps> = ({ onNavigatePurchases }) => 
         <form onSubmit={handleStartInventoryCount} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">Périmètre du comptage</label>
-            <select
-              value={newInvCategoryId}
-              onChange={(e) => setNewInvCategoryId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              <option value="">Tout le catalogue ({products.filter((p) => p.is_active).length} produits)</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  Catégorie : {c.name}
-                </option>
-              ))}
-            </select>
+            <div className="flex items-center gap-2">
+              <select
+                value={newInvCategoryId}
+                onChange={(e) => setNewInvCategoryId(e.target.value)}
+                className="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+              >
+                <option value="">Tout le catalogue ({products.filter((p) => p.is_active).length} produits)</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    Catégorie : {c.name}
+                  </option>
+                ))}
+              </select>
+              <QuickAddFkButton
+                onClick={() => setQuickCategoryOpen(true)}
+                title="Créer une nouvelle catégorie"
+              />
+            </div>
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">Notes (optionnel)</label>
@@ -2119,38 +2150,50 @@ export const StockPage: React.FC<StockPageProps> = ({ onNavigatePurchases }) => 
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Magasin Source <RequiredMark />
               </label>
-              <select
-                required
-                value={trfFromId}
-                onChange={(e) => setTrfFromId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white font-semibold"
-              >
-                {stores.map((st) => (
-                  <option key={st.id} value={st.id}>
-                    {st.name} ({st.code})
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-2">
+                <select
+                  required
+                  value={trfFromId}
+                  onChange={(e) => setTrfFromId(e.target.value)}
+                  className="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white font-semibold"
+                >
+                  {stores.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name} ({st.code})
+                    </option>
+                  ))}
+                </select>
+                <QuickAddFkButton
+                  onClick={() => setQuickStoreTarget('from')}
+                  title="Créer un nouveau magasin / dépôt"
+                />
+              </div>
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">
                 Magasin Destinataire <RequiredMark />
               </label>
-              <select
-                required
-                value={trfToId}
-                onChange={(e) => setTrfToId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white font-semibold"
-              >
-                <option value="">Choisir un magasin...</option>
-                {stores
-                  .filter((st) => st.id !== trfFromId)
-                  .map((st) => (
-                    <option key={st.id} value={st.id}>
-                      {st.name} ({st.code})
-                    </option>
-                  ))}
-              </select>
+              <div className="flex items-center gap-2">
+                <select
+                  required
+                  value={trfToId}
+                  onChange={(e) => setTrfToId(e.target.value)}
+                  className="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white font-semibold"
+                >
+                  <option value="">Choisir un magasin...</option>
+                  {stores
+                    .filter((st) => st.id !== trfFromId)
+                    .map((st) => (
+                      <option key={st.id} value={st.id}>
+                        {st.name} ({st.code})
+                      </option>
+                    ))}
+                </select>
+                <QuickAddFkButton
+                  onClick={() => setQuickStoreTarget('to')}
+                  title="Créer un nouveau magasin / dépôt destinataire"
+                />
+              </div>
             </div>
           </div>
 
@@ -2183,7 +2226,7 @@ export const StockPage: React.FC<StockPageProps> = ({ onNavigatePurchases }) => 
                           prev.map((row, k) => (k === idx ? { ...row, productId: e.target.value } : row))
                         )
                       }
-                      className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white"
+                      className="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white"
                     >
                       {products.map((p) => (
                         <option key={p.id} value={p.id}>
@@ -2191,6 +2234,10 @@ export const StockPage: React.FC<StockPageProps> = ({ onNavigatePurchases }) => 
                         </option>
                       ))}
                     </select>
+                    <QuickAddFkButton
+                      onClick={() => setQuickProductTarget({ type: 'transfer', idx })}
+                      title="Créer un nouveau produit sans fermer ce transfert"
+                    />
                     <input
                       type="number"
                       min="1"
@@ -2270,6 +2317,46 @@ export const StockPage: React.FC<StockPageProps> = ({ onNavigatePurchases }) => 
         message={`Les articles de ${cancelTransferTarget?.transfer_number || ''} seront réintégrés dans ${cancelTransferTarget?.from_store_name || ''}.`}
         confirmLabel="Annuler et restituer"
         severity="warning"
+      />
+
+      <QuickProductModal
+        isOpen={quickProductTarget !== null}
+        onClose={() => setQuickProductTarget(null)}
+        onCreated={(prod) => {
+          if (!quickProductTarget) return;
+          if (quickProductTarget.type === 'batch') {
+            setBatchProdId(prod.id);
+            setBatchCostInput(String(prod.purchase_price));
+          } else {
+            const idx = quickProductTarget.idx;
+            setTrfLines((prev) =>
+              prev.map((row, k) => (k === idx ? { ...row, productId: prod.id } : row))
+            );
+          }
+          setQuickProductTarget(null);
+        }}
+      />
+
+      <QuickSupplierModal
+        isOpen={quickSupplierOpen}
+        onClose={() => setQuickSupplierOpen(false)}
+        onCreated={(sup) => setBatchSupplierId(sup.id)}
+      />
+
+      <QuickCategoryModal
+        isOpen={quickCategoryOpen}
+        onClose={() => setQuickCategoryOpen(false)}
+        onCreated={(cat) => setNewInvCategoryId(cat.id)}
+      />
+
+      <QuickStoreModal
+        isOpen={quickStoreTarget !== null}
+        onClose={() => setQuickStoreTarget(null)}
+        onCreated={(store) => {
+          if (quickStoreTarget === 'from') setTrfFromId(store.id);
+          else if (quickStoreTarget === 'to') setTrfToId(store.id);
+          setQuickStoreTarget(null);
+        }}
       />
     </div>
   );

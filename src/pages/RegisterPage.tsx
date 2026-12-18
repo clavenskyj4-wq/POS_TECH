@@ -1,14 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Building2,
   CheckCircle2,
+  Clock,
   Database,
   Lock,
   Mail,
   MapPin,
   ShieldCheck,
+  Sparkles,
   User,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -51,13 +53,21 @@ const BUSINESS_TYPES = [
 
 export const RegisterPage: React.FC = () => {
   const { user, signUpWithSupabase, signInWithGoogle, supabaseUserId, supabaseEmail, isLoading } = useAuth();
-  const { createTenant, isOnline } = useTenant();
+  const { createTenant, trialConfig, isOnline } = useTenant();
 
   const initialPlanParam = getQueryParam('plan');
+  const hasExplicitTarifPlan =
+    initialPlanParam === 'starter' || initialPlanParam === 'business' || initialPlanParam === 'premium';
   const validInitialPlan: PublicPlanCode =
     initialPlanParam === 'business' || initialPlanParam === 'premium' ? initialPlanParam : 'starter';
+  const initialModeParam = getQueryParam('mode');
 
   const [selectedPlan, setSelectedPlan] = useState<PublicPlanCode>(validInitialPlan);
+  const [activationMode, setActivationMode] = useState<'trial' | 'approval'>(
+    initialModeParam === 'approval' || (hasExplicitTarifPlan && initialModeParam !== 'trial')
+      ? 'approval'
+      : 'trial'
+  );
   const [fullName, setFullName] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
@@ -87,18 +97,17 @@ export const RegisterPage: React.FC = () => {
     (p) => p.is_active
   );
   const activePlan = plans.find((p) => p.code === selectedPlan) || plans[0];
+  const useIndependentTrial = activationMode === 'trial' && trialConfig.enabled;
 
   useEffect(() => {
     syncPublicSaasPlansFromSupabase();
   }, []);
 
-  const emailPrefilledRef = useRef(false);
   useEffect(() => {
-    if (supabaseEmail && !emailPrefilledRef.current) {
-      emailPrefilledRef.current = true;
-      setEmail((prev) => prev || supabaseEmail);
+    if (!trialConfig.enabled && activationMode === 'trial') {
+      setActivationMode('approval');
     }
-  }, [supabaseEmail]);
+  }, [trialConfig.enabled, activationMode]);
 
   const handleSaveSupaConfig = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -145,9 +154,13 @@ export const RegisterPage: React.FC = () => {
       return;
     }
 
-    const resolvedEmail = (email || (supabaseUserId ? supabaseEmail : '') || '').trim();
+    const resolvedEmail = email.trim();
     if (!isValidEmail(resolvedEmail)) {
-      setError("Une adresse e-mail valide est obligatoire pour activer l'essai gratuit de 7 jours.");
+      setError(
+        useIndependentTrial
+          ? `Une adresse e-mail valide est obligatoire pour activer votre essai gratuit (${trialConfig.trial_days} jours).`
+          : "Une adresse e-mail valide est obligatoire pour créer votre entreprise."
+      );
       return;
     }
 
@@ -175,10 +188,10 @@ export const RegisterPage: React.FC = () => {
         city: city.trim() || 'Port-au-Prince',
         currency,
         tax_rate: Math.max(0, Math.min(50, parseFloat(taxRate) || 0)),
-        plan: selectedPlan,
+        plan: useIndependentTrial ? ('trial' as const) : selectedPlan,
         ownerName: fullName.trim() || user?.full_name || resolvedEmail.split('@')[0],
-        requireApproval: true,
-        blankWorkspace: true,
+        requireApproval: !useIndependentTrial,
+        blankWorkspace: !useIndependentTrial,
       };
 
       // If already signed into Supabase Auth, provision blank tenant awaiting Super Admin approval
@@ -264,7 +277,6 @@ export const RegisterPage: React.FC = () => {
       const { profile, isNewProfile } = await signInWithGoogle();
       setGoogleConnected(true);
       setFullName((prev) => prev || profile.full_name || '');
-      setEmail((prev) => prev || profile.email || '');
       if (!isNewProfile) {
         navigateTo('/app');
       }
@@ -338,88 +350,151 @@ export const RegisterPage: React.FC = () => {
           </div>
         ) : (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            {/* Left Column: Plan Selection & Multi-Tenant Guarantees */}
+            {/* Left Column: Independent Free Trial OR Super-Admin-Approved Tarifs */}
             <aside className="lg:col-span-5 space-y-5">
-              <div className="bg-[#071B3B] text-white rounded-3xl p-7 space-y-5 shadow-lg">
-                <div>
-                  <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#38BDF8]">
-                    Essai gratuit de 7 jours · Espace Multi-Tenant Isolé
-                  </p>
-                  <h1 className="text-2xl font-extrabold mt-2">
-                    Créez votre compte et testez POS_TECH gratuitement pendant 7 jours
-                  </h1>
-                  <p className="text-sm text-slate-300 mt-2 leading-relaxed">
-                    Chaque nouvelle entreprise démarre avec un essai gratuit de 7 jours complets, dans un espace indépendant et sécurisé.
-                  </p>
-                </div>
-
-                <div className="rounded-2xl bg-[#10B981]/15 border border-[#10B981]/35 p-4 space-y-1.5 text-xs">
-                  <p className="font-extrabold text-[#34D399]">
-                    Essai gratuit de 7 jours protégé
-                  </p>
-                  <p className="text-blue-100/90 leading-relaxed">
-                    Durée limitée à 7 jours calendaires par entreprise et contrôlée côté serveur. Aucune carte requise à l&apos;ouverture.
-                  </p>
-                </div>
-
-                {/* Plan Picker */}
-                <div className="space-y-2">
-                  <label className="block text-xs font-bold uppercase tracking-wider text-blue-200">
-                    Formule sélectionnée
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {plans.map((p) => (
-                      <button
-                        key={p.code}
-                        type="button"
-                        onClick={() => setSelectedPlan(p.code)}
-                        title={`Sélectionner la formule ${p.name}`}
-                        className={`py-2.5 px-2 rounded-xl text-xs font-extrabold border transition-colors ${
-                          selectedPlan === p.code
-                            ? 'bg-[#0866E9] border-[#38BDF8] text-white'
-                            : 'bg-white/5 border-white/15 text-blue-100 hover:bg-white/10'
-                        }`}
-                      >
-                        {p.name}
-                      </button>
-                    ))}
+              {useIndependentTrial ? (
+                <div className="bg-[#071B3B] text-white rounded-3xl p-7 space-y-5 shadow-lg border border-emerald-400/25">
+                  <div>
+                    <p className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.2em] text-[#34D399]">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Essai gratuit indépendant ({trialConfig.trial_days} jours)
+                    </p>
+                    <h1 className="text-2xl font-extrabold mt-2">{trialConfig.title}</h1>
+                    <p className="text-sm text-slate-300 mt-2 leading-relaxed">
+                      {trialConfig.description}
+                    </p>
                   </div>
-                </div>
 
-                {activePlan && priceView && (
                   <div className="rounded-2xl bg-white/8 border border-white/15 p-4 space-y-2.5">
                     <div className="flex items-baseline justify-between gap-2">
-                      <span className="text-base font-extrabold">{activePlan.name}</span>
-                      <span className="text-sm font-extrabold text-[#38BDF8] tabular-nums">
-                        {priceView.primary}
-                        {priceView.period && priceView.isConfigured ? ` ${priceView.period}` : ''}
+                      <span className="text-base font-extrabold text-[#34D399]">Accès immédiat</span>
+                      <span className="text-sm font-extrabold text-white tabular-nums">
+                        {trialConfig.trial_days} jours gratuits
                       </span>
                     </div>
-                    <p className="text-xs text-slate-300">{activePlan.description}</p>
+                    <p className="text-xs text-slate-300">
+                      Ce mode est indépendant des tarifs Starter, Business et Premium.
+                    </p>
                     <div className="pt-2 border-t border-white/10 space-y-1 text-xs text-blue-100">
                       <div className="flex items-center gap-2">
                         <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-                        <span>{formatPlanLimit(activePlan.max_users, 'utilisateur', 'utilisateurs')}</span>
+                        <span>{formatPlanLimit(trialConfig.max_users, 'utilisateur', 'utilisateurs')}</span>
                       </div>
                       <div className="flex items-center gap-2">
                         <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-                        <span>{formatPlanLimit(activePlan.max_products, 'produit', 'produits')}</span>
+                        <span>{formatPlanLimit(trialConfig.max_products, 'produit', 'produits')}</span>
                       </div>
                       <div className="flex items-center gap-2">
                         <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-                        <span>{formatPlanLimit(activePlan.max_stores, 'point de vente', 'points de vente')}</span>
+                        <span>{formatPlanLimit(trialConfig.max_stores, 'point de vente', 'points de vente')}</span>
                       </div>
                     </div>
                   </div>
-                )}
 
-                <div className="pt-2 border-t border-white/15 flex items-start gap-2.5 text-xs text-blue-100/85">
-                  <ShieldCheck className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
-                  <span>
-                    Vos données vous appartiennent. Authentification réelle via Supabase Auth et création de votre entreprise par RPC sécurisée.
-                  </span>
+                  <div className="pt-2 border-t border-white/15 space-y-3">
+                    <div className="flex items-start gap-2.5 text-xs text-blue-100/85">
+                      <ShieldCheck className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                      <span>
+                        Vos données vous appartiennent. Authentification réelle via Supabase Auth et isolation multi-tenant complète.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setActivationMode('approval')}
+                      className="w-full py-2.5 px-3 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-xs font-bold text-blue-100 transition-colors"
+                    >
+                      Ou choisir un tarif (approbation Super Admin) →
+                    </button>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="bg-[#071B3B] text-white rounded-3xl p-7 space-y-5 shadow-lg">
+                  <div>
+                    <p className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.2em] text-[#38BDF8]">
+                      <Clock className="w-3.5 h-3.5" />
+                      Tarifs · Approbation Super Admin requise
+                    </p>
+                    <h1 className="text-2xl font-extrabold mt-2">
+                      Créez votre entreprise sur la formule {activePlan?.name || selectedPlan}
+                    </h1>
+                    <p className="text-sm text-slate-300 mt-2 leading-relaxed">
+                      Les tarifs sont indépendants de l&apos;essai gratuit. Votre espace vierge est créé puis transmis au Super Admin pour validation et activation.
+                    </p>
+                  </div>
+
+                  {/* Plan Picker */}
+                  <div className="space-y-2">
+                    <label className="block text-xs font-bold uppercase tracking-wider text-blue-200">
+                      Formule tarifaire sélectionnée
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {plans.map((p) => (
+                        <button
+                          key={p.code}
+                          type="button"
+                          onClick={() => setSelectedPlan(p.code)}
+                          title={`Sélectionner la formule ${p.name}`}
+                          className={`py-2.5 px-2 rounded-xl text-xs font-extrabold border transition-colors ${
+                            selectedPlan === p.code
+                              ? 'bg-[#0866E9] border-[#38BDF8] text-white'
+                              : 'bg-white/5 border-white/15 text-blue-100 hover:bg-white/10'
+                          }`}
+                        >
+                          <span className="block">{p.name}</span>
+                          <span className="block text-[10px] font-semibold opacity-85 mt-0.5">
+                            Approbation
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {activePlan && priceView && (
+                    <div className="rounded-2xl bg-white/8 border border-white/15 p-4 space-y-2.5">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-base font-extrabold">{activePlan.name}</span>
+                        <span className="text-sm font-extrabold text-[#38BDF8] tabular-nums">
+                          {priceView.primary}
+                          {priceView.period && priceView.isConfigured ? ` ${priceView.period}` : ''}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-300">{activePlan.description}</p>
+                      <div className="pt-2 border-t border-white/10 space-y-1 text-xs text-blue-100">
+                        <div className="flex items-center gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                          <span>{formatPlanLimit(activePlan.max_users, 'utilisateur', 'utilisateurs')}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                          <span>{formatPlanLimit(activePlan.max_products, 'produit', 'produits')}</span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
+                          <span>{formatPlanLimit(activePlan.max_stores, 'point de vente', 'points de vente')}</span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="pt-2 border-t border-white/15 space-y-3">
+                    <div className="flex items-start gap-2.5 text-xs text-blue-100/85">
+                      <ShieldCheck className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                      <span>
+                        Vos données vous appartiennent. Authentification réelle via Supabase Auth et validation par le Super Admin.
+                      </span>
+                    </div>
+                    {trialConfig.enabled && (
+                      <button
+                        type="button"
+                        onClick={() => setActivationMode('trial')}
+                        className="w-full py-2.5 px-3 rounded-xl bg-[#10B981]/20 hover:bg-[#10B981]/30 border border-[#34D399]/30 text-xs font-bold text-[#34D399] transition-colors"
+                      >
+                        Ou démarrer l&apos;essai gratuit indépendant ({trialConfig.trial_days}j) →
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </aside>
 
             {/* Right Column: Registration Form */}
@@ -571,6 +646,7 @@ export const RegisterPage: React.FC = () => {
                           <input
                             type="email"
                             required
+                            autoComplete="off"
                             placeholder="admin@monentreprise.com"
                             value={email}
                             onChange={(e) => setEmail(e.target.value)}
@@ -602,17 +678,19 @@ export const RegisterPage: React.FC = () => {
                 ) : (
                   <div className="space-y-3">
                     <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs font-semibold text-[#10B981]">
-                      Session Supabase active ({supabaseEmail || 'Compte vérifié'}). Finalisez ci-dessous les informations de votre nouvelle entreprise.
+                      Session active vérifiée. Saisissez manuellement l&apos;adresse e-mail professionnelle de votre entreprise ci-dessous.
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-600 mb-1">
-                        Adresse e-mail de l&apos;essai gratuit <RequiredMark />
+                        {useIndependentTrial ? "Adresse e-mail de l'essai gratuit" : "Adresse e-mail de l'entreprise"}{' '}
+                        <RequiredMark />
                       </label>
                       <div className="relative">
                         <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                         <input
                           type="email"
                           required
+                          autoComplete="off"
                           placeholder="contact@monentreprise.com"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
@@ -731,12 +809,19 @@ export const RegisterPage: React.FC = () => {
                   type="submit"
                   disabled={submitting || isLoading}
                   title="Créer votre compte administrateur et initialiser votre espace entreprise"
-                  className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#0866E9] hover:bg-[#0754C4] disabled:opacity-60 text-white py-3.5 text-sm font-extrabold shadow-md shadow-[#0866E9]/25 transition-colors"
+                  className={`w-full flex items-center justify-center gap-2 rounded-xl disabled:opacity-60 text-white py-3.5 text-sm font-extrabold shadow-md transition-colors ${
+                    useIndependentTrial
+                      ? 'bg-[#10B981] hover:bg-[#059669] shadow-[#10B981]/25'
+                      : 'bg-[#0866E9] hover:bg-[#0754C4] shadow-[#0866E9]/25'
+                  }`}
                 >
+                  {useIndependentTrial && <Sparkles className="w-4 h-4" />}
                   <span>
                     {submitting
                       ? "Création de votre espace sur Supabase..."
-                      : "Démarrer mon essai gratuit de 7 jours"}
+                      : useIndependentTrial
+                        ? `Démarrer mon essai gratuit (${trialConfig.trial_days} jours)`
+                        : `Créer mon entreprise & demander l'approbation (${activePlan?.name || selectedPlan})`}
                   </span>
                   <ArrowRight className="w-4 h-4" />
                 </button>

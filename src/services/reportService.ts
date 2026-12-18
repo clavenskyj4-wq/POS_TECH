@@ -1276,3 +1276,366 @@ export async function exportCustomerLedgerPdf(params: {
   const slugName = customer.full_name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
   doc.save(`Grand-Livre-${slugName}.pdf`);
 }
+
+export function exportProductsCatalogExcel(params: {
+  tenant: Tenant;
+  settings: TenantSettings;
+  products: Product[];
+  categories: Category[];
+  suppliers: Supplier[];
+  filterLabel?: string;
+}): void {
+  const { tenant, settings, products, categories, suppliers, filterLabel } = params;
+  const catMap = new Map(categories.map((c) => [c.id, c.name]));
+  const supMap = new Map(suppliers.map((s) => [s.id, s.name]));
+
+  const wb = XLSX.utils.book_new();
+  const metaRows = [
+    { Champ: 'Entreprise', Valeur: tenant.name },
+    { Champ: 'Document', Valeur: 'Catalogue Produits & Valeur de Stock' },
+    { Champ: 'Filtre', Valeur: filterLabel || 'Tous les produits' },
+    { Champ: 'Nombre d’articles', Valeur: products.length },
+    { Champ: 'Devise', Valeur: settings.currency },
+    { Champ: 'Exporté le', Valeur: formatDateTime(new Date().toISOString(), settings.date_format) },
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(metaRows), 'Résumé');
+
+  const productRows = products.map((p) => {
+    const mbb = p.sale_price - p.purchase_price;
+    const stockCostVal = p.purchase_price * p.stock_qty;
+    const stockRetailVal = p.sale_price * p.stock_qty;
+    return {
+      SKU: p.sku,
+      'Code-barres': p.barcode,
+      Produit: p.name,
+      Catégorie: catMap.get(p.category_id) || '—',
+      Fournisseur: p.supplier_id ? supMap.get(p.supplier_id) || '—' : '—',
+      "Prix d'achat": p.purchase_price,
+      'Prix de vente': p.sale_price,
+      'MBB Unitaire': mbb,
+      Stock: p.stock_qty,
+      'Seuil min': p.min_stock_threshold,
+      Expiration: p.expiration_date || '—',
+      'Valeur stock (Coût)': stockCostVal,
+      'Valeur stock (Vente)': stockRetailVal,
+      Statut: p.is_active ? 'Actif' : 'Inactif',
+    };
+  });
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(productRows), 'Produits');
+
+  const slug = tenant.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  XLSX.writeFile(wb, `Produits-${slug}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+export async function exportProductsCatalogPdf(params: {
+  tenant: Tenant;
+  settings: TenantSettings;
+  products: Product[];
+  categories: Category[];
+  suppliers: Supplier[];
+  filterLabel?: string;
+}): Promise<void> {
+  const { tenant, settings, products, categories, suppliers, filterLabel } = params;
+  const catMap = new Map(categories.map((c) => [c.id, c.name]));
+  const supMap = new Map(suppliers.map((s) => [s.id, s.name]));
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const logo = await loadImageForPdf(tenant.logo_url);
+
+  doc.setFillColor(7, 31, 73);
+  doc.rect(0, 0, 297, 30, 'F');
+
+  let textX = 14;
+  if (logo) {
+    try {
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(14, 4, 22, 22, 2.5, 2.5, 'F');
+      const r = Math.min(20 / logo.width, 20 / logo.height);
+      const dw = logo.width * r;
+      const dh = logo.height * r;
+      doc.addImage(logo.dataUrl, logo.format, 14 + (22 - dw) / 2, 4 + (22 - dh) / 2, dw, dh);
+      textX = 41;
+    } catch {
+      // ignore logo error
+    }
+  }
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.text(`${tenant.name.toUpperCase()} — CATALOGUE PRODUITS`, textX, 13);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(191, 219, 254);
+  doc.text(
+    `${filterLabel || 'Tous les articles'} · ${products.length} produit(s) · Devise : ${settings.currency} · Généré le ${formatDateTime(
+      new Date().toISOString(),
+      settings.date_format
+    )}`,
+    textX,
+    21
+  );
+
+  const totalCostValue = products.reduce((s, p) => s + p.purchase_price * p.stock_qty, 0);
+  const totalRetailValue = products.reduce((s, p) => s + p.sale_price * p.stock_qty, 0);
+  const totalQty = products.reduce((s, p) => s + p.stock_qty, 0);
+
+  let y = 37;
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.roundedRect(14, y, 269, 12, 2, 2, 'FD');
+  doc.setTextColor(7, 31, 73);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.text(`Articles : ${products.length}`, 18, y + 7.5);
+  doc.text(`Unités en stock : ${totalQty}`, 78, y + 7.5);
+  doc.text(`Valeur coût : ${formatCurrency(totalCostValue, settings.currency)}`, 145, y + 7.5);
+  doc.text(`Valeur vente : ${formatCurrency(totalRetailValue, settings.currency)}`, 280, y + 7.5, {
+    align: 'right',
+  });
+  y += 17;
+
+  const drawHeader = () => {
+    doc.setFillColor(7, 31, 73);
+    doc.rect(14, y, 269, 8, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.text('Produit', 16, y + 5.4);
+    doc.text('Code-barres / SKU', 84, y + 5.4);
+    doc.text('Catégorie', 124, y + 5.4);
+    doc.text('Fournisseur', 162, y + 5.4);
+    doc.text('Achat', 214, y + 5.4, { align: 'right' });
+    doc.text('Vente', 240, y + 5.4, { align: 'right' });
+    doc.text('MBB', 262, y + 5.4, { align: 'right' });
+    doc.text('Stock', 281, y + 5.4, { align: 'right' });
+    y += 10;
+  };
+
+  drawHeader();
+
+  for (const p of products) {
+    if (y > 194) {
+      doc.addPage();
+      y = 14;
+      drawHeader();
+    }
+    const mbb = p.sale_price - p.purchase_price;
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(7, 31, 73);
+    doc.text(p.name.slice(0, 34), 16, y + 3.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(51, 65, 85);
+    doc.text(`${p.barcode} / ${p.sku}`.slice(0, 22), 84, y + 3.5);
+    doc.text((catMap.get(p.category_id) || '—').slice(0, 18), 124, y + 3.5);
+    doc.text((p.supplier_id ? supMap.get(p.supplier_id) || '—' : '—').slice(0, 16), 162, y + 3.5);
+    doc.text(formatCurrency(p.purchase_price, settings.currency), 214, y + 3.5, { align: 'right' });
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(7, 31, 73);
+    doc.text(formatCurrency(p.sale_price, settings.currency), 240, y + 3.5, { align: 'right' });
+    doc.setTextColor(mbb >= 0 ? 4 : 220, mbb >= 0 ? 120 : 38, mbb >= 0 ? 87 : 38);
+    doc.text(formatCurrency(mbb, settings.currency), 262, y + 3.5, { align: 'right' });
+    doc.setTextColor(p.stock_qty <= p.min_stock_threshold ? 217 : 7, p.stock_qty <= p.min_stock_threshold ? 119 : 31, p.stock_qty <= p.min_stock_threshold ? 6 : 73);
+    doc.text(`${p.stock_qty}`, 281, y + 3.5, { align: 'right' });
+
+    y += 6.5;
+    doc.setDrawColor(226, 232, 240);
+    doc.line(14, y - 0.5, 283, y - 0.5);
+  }
+
+  const slug = tenant.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  doc.save(`Catalogue-Produits-${slug}-${new Date().toISOString().slice(0, 10)}.pdf`);
+}
+
+export function exportSalesHistoryExcel(params: {
+  tenant: Tenant;
+  settings: TenantSettings;
+  sales: Sale[];
+  saleItems?: SaleItem[];
+  filterLabel?: string;
+}): void {
+  const { tenant, settings, sales, saleItems = [], filterLabel } = params;
+  const wb = XLSX.utils.book_new();
+
+  const totalRevenue = sales
+    .filter((s) => s.status !== 'cancelled' && s.status !== 'refunded')
+    .reduce((sum, s) => sum + s.total, 0);
+  const totalPaid = sales
+    .filter((s) => s.status !== 'cancelled' && s.status !== 'refunded')
+    .reduce((sum, s) => sum + s.paid_amount, 0);
+
+  const summaryRows = [
+    { Champ: 'Entreprise', Valeur: tenant.name },
+    { Champ: 'Document', Valeur: 'Historique des Ventes' },
+    { Champ: 'Filtre', Valeur: filterLabel || 'Toutes les ventes' },
+    { Champ: 'Nombre de tickets', Valeur: sales.length },
+    { Champ: 'Total Ventes TTC (actives)', Valeur: totalRevenue },
+    { Champ: 'Total Encaissé', Valeur: totalPaid },
+    { Champ: 'Devise', Valeur: settings.currency },
+    { Champ: 'Exporté le', Valeur: formatDateTime(new Date().toISOString(), settings.date_format) },
+  ];
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryRows), 'Résumé');
+
+  const saleRows = sales.map((s) => ({
+    'N° Facture': s.sale_number,
+    Date: formatDateTime(s.created_at, settings.date_format),
+    Magasin: s.store_name || 'Principal',
+    Client: s.customer_name || 'Client comptoir',
+    Caissier: s.cashier_name,
+    'Sous-total': s.subtotal,
+    Remise: (s.discount_amount || 0) + (s.promo_discount_amount || 0) + (s.loyalty_discount_amount || 0),
+    TVA: s.tax_amount,
+    'Total TTC': s.total,
+    Encaissé: s.paid_amount,
+    'Reste / Crédit': Math.max(0, s.total - s.paid_amount),
+    Paiement: PAYMENT_METHOD_LABELS_BI[s.payment_method] || s.payment_method,
+    Statut: s.status,
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(saleRows), 'Ventes');
+
+  if (saleItems.length > 0) {
+    const saleMap = new Map(sales.map((s) => [s.id, s]));
+    const detailRows = saleItems
+      .filter((i) => saleMap.has(i.sale_id))
+      .map((i) => {
+        const s = saleMap.get(i.sale_id)!;
+        return {
+          'N° Facture': s.sale_number,
+          Date: formatDateTime(s.created_at, settings.date_format),
+          Article: i.product_name,
+          Quantité: i.quantity,
+          'Prix Unitaire': i.unit_price,
+          'Total Ligne': i.line_total,
+        };
+      });
+    if (detailRows.length > 0) {
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(detailRows), 'Détails Articles');
+    }
+  }
+
+  const slug = tenant.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  XLSX.writeFile(wb, `Ventes-${slug}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+export async function exportSalesHistoryPdf(params: {
+  tenant: Tenant;
+  settings: TenantSettings;
+  sales: Sale[];
+  filterLabel?: string;
+}): Promise<void> {
+  const { tenant, settings, sales, filterLabel } = params;
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const logo = await loadImageForPdf(tenant.logo_url);
+
+  doc.setFillColor(7, 31, 73);
+  doc.rect(0, 0, 297, 30, 'F');
+
+  let textX = 14;
+  if (logo) {
+    try {
+      doc.setFillColor(255, 255, 255);
+      doc.roundedRect(14, 4, 22, 22, 2.5, 2.5, 'F');
+      const r = Math.min(20 / logo.width, 20 / logo.height);
+      const dw = logo.width * r;
+      const dh = logo.height * r;
+      doc.addImage(logo.dataUrl, logo.format, 14 + (22 - dw) / 2, 4 + (22 - dh) / 2, dw, dh);
+      textX = 41;
+    } catch {
+      // ignore logo error
+    }
+  }
+
+  doc.setTextColor(255, 255, 255);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.text(`${tenant.name.toUpperCase()} — HISTORIQUE DES VENTES`, textX, 13);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(191, 219, 254);
+  doc.text(
+    `${filterLabel || 'Toutes les ventes'} · ${sales.length} facture(s) · Devise : ${settings.currency} · Généré le ${formatDateTime(
+      new Date().toISOString(),
+      settings.date_format
+    )}`,
+    textX,
+    21
+  );
+
+  const activeSales = sales.filter((s) => s.status !== 'cancelled' && s.status !== 'refunded');
+  const totalRevenue = activeSales.reduce((sum, s) => sum + s.total, 0);
+  const totalPaid = activeSales.reduce((sum, s) => sum + s.paid_amount, 0);
+
+  let y = 37;
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(203, 213, 225);
+  doc.roundedRect(14, y, 269, 12, 2, 2, 'FD');
+  doc.setTextColor(7, 31, 73);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.text(`Total Factures : ${sales.length}`, 18, y + 7.5);
+  doc.text(`CA Net TTC : ${formatCurrency(totalRevenue, settings.currency)}`, 96, y + 7.5);
+  doc.text(`Total Encaissé : ${formatCurrency(totalPaid, settings.currency)}`, 190, y + 7.5);
+  doc.text(`Crédit / Solde : ${formatCurrency(Math.max(0, totalRevenue - totalPaid), settings.currency)}`, 280, y + 7.5, {
+    align: 'right',
+  });
+  y += 17;
+
+  const drawHeader = () => {
+    doc.setFillColor(7, 31, 73);
+    doc.rect(14, y, 269, 8, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.text('N° Facture', 16, y + 5.4);
+    doc.text('Date', 56, y + 5.4);
+    doc.text('Client', 96, y + 5.4);
+    doc.text('Caissier', 142, y + 5.4);
+    doc.text('Paiement', 180, y + 5.4);
+    doc.text('Statut', 216, y + 5.4);
+    doc.text('Encaissé', 252, y + 5.4, { align: 'right' });
+    doc.text('Total TTC', 281, y + 5.4, { align: 'right' });
+    y += 10;
+  };
+
+  drawHeader();
+
+  const statusText: Record<Sale['status'], string> = {
+    completed: 'Payée',
+    partial: 'Partiel / Crédit',
+    cancelled: 'Annulée',
+    refunded: 'Remboursée',
+  };
+
+  for (const s of sales) {
+    if (y > 194) {
+      doc.addPage();
+      y = 14;
+      drawHeader();
+    }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8);
+    doc.setTextColor(7, 31, 73);
+    doc.text(s.sale_number, 16, y + 3.5);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(51, 65, 85);
+    doc.text(formatDateTime(s.created_at, settings.date_format), 56, y + 3.5);
+    doc.text((s.customer_name || 'Client comptoir').slice(0, 22), 96, y + 3.5);
+    doc.text(s.cashier_name.slice(0, 18), 142, y + 3.5);
+    doc.text((PAYMENT_METHOD_LABELS_BI[s.payment_method] || s.payment_method).slice(0, 16), 180, y + 3.5);
+    doc.text(statusText[s.status] || s.status, 216, y + 3.5);
+    doc.text(formatCurrency(s.paid_amount, settings.currency), 252, y + 3.5, { align: 'right' });
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(7, 31, 73);
+    doc.text(formatCurrency(s.total, settings.currency), 281, y + 3.5, { align: 'right' });
+
+    y += 6.5;
+    doc.setDrawColor(226, 232, 240);
+    doc.line(14, y - 0.5, 283, y - 0.5);
+  }
+
+  const slug = tenant.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+  doc.save(`Historique-Ventes-${slug}-${new Date().toISOString().slice(0, 10)}.pdf`);
+}
+

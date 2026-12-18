@@ -221,31 +221,59 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Custom sleek scrollbar */
+/* Comfortable, wide, high-contrast scrollbars across the entire application */
+@supports (-moz-appearance: none) {
+  * {
+    scrollbar-width: auto;
+    scrollbar-color: rgba(7, 31, 73, 0.38) rgba(226, 232, 240, 0.9);
+  }
+
+  html.dark * {
+    scrollbar-color: rgba(148, 163, 184, 0.48) rgba(30, 41, 59, 0.9);
+  }
+}
+
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 14px;
+  height: 14px;
 }
 
 ::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(7, 31, 73, 0.16);
+  background: #E2E8F0;
   border-radius: 9999px;
 }
 
+::-webkit-scrollbar-thumb {
+  background: #64748B;
+  border-radius: 9999px;
+  border: 2px solid #E2E8F0;
+  min-height: 44px;
+  min-width: 44px;
+}
+
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(7, 31, 73, 0.3);
+  background: #334155;
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: #071F49;
+}
+
+html.dark ::-webkit-scrollbar-track {
+  background: #16233A;
 }
 
 html.dark ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.25);
+  background: #475569;
+  border: 2px solid #16233A;
 }
 
 html.dark ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.42);
+  background: #64748B;
+}
+
+html.dark ::-webkit-scrollbar-thumb:active {
+  background: #94A3B8;
 }
 
 /* Visible, comfortable-width scrollbar for sidebar */
@@ -253,50 +281,45 @@ html.dark ::-webkit-scrollbar-thumb:hover {
   scrollbar-gutter: stable;
 }
 
-@supports (-moz-appearance: none) {
-  .sidebar-scrollbar {
-    scrollbar-width: auto;
-    scrollbar-color: rgba(7, 31, 73, 0.3) rgba(7, 31, 73, 0.06);
-  }
-
-  html.dark .sidebar-scrollbar {
-    scrollbar-color: rgba(148, 163, 184, 0.38) rgba(148, 163, 184, 0.08);
-  }
-}
-
 .sidebar-scrollbar::-webkit-scrollbar {
-  width: 10px;
+  width: 14px;
 }
 
 .sidebar-scrollbar::-webkit-scrollbar-track {
-  background: rgba(7, 31, 73, 0.06);
+  background: rgba(7, 31, 73, 0.08);
   border-radius: 9999px;
 }
 
 .sidebar-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(7, 31, 73, 0.28);
+  background: rgba(7, 31, 73, 0.36);
   border-radius: 9999px;
-  min-height: 36px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+  min-height: 44px;
 }
 
 .sidebar-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(7, 31, 73, 0.45);
+  background: rgba(7, 31, 73, 0.56);
+  background-clip: content-box;
 }
 
 .sidebar-scrollbar::-webkit-scrollbar-thumb:active {
-  background: rgba(7, 31, 73, 0.6);
+  background: rgba(7, 31, 73, 0.72);
+  background-clip: content-box;
 }
 
 html.dark .sidebar-scrollbar::-webkit-scrollbar-track {
-  background: rgba(148, 163, 184, 0.08);
+  background: rgba(148, 163, 184, 0.12);
 }
 
 html.dark .sidebar-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.36);
+  background: rgba(148, 163, 184, 0.45);
+  background-clip: content-box;
 }
 
 html.dark .sidebar-scrollbar::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.54);
+  background: rgba(148, 163, 184, 0.65);
+  background-clip: content-box;
 }
 
 /* Thermal receipt print rules for 58mm and 80mm printers */

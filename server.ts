@@ -318,6 +318,34 @@ async function startServer() {
   });
 
   app.post('/api/emails/send', async (req, res) => {
+    const originHeader = String(req.headers.origin || req.headers.referer || '').trim();
+    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '').trim();
+    if (originHeader && hostHeader) {
+      try {
+        const parsedOrigin = new URL(originHeader);
+        if (parsedOrigin.host && parsedOrigin.host !== hostHeader) {
+          res.status(403).json({ ok: false, delivered: false, error: 'Origine non autorisée.' });
+          return;
+        }
+      } catch {
+        res.status(403).json({ ok: false, delivered: false, error: 'Origine invalide.' });
+        return;
+      }
+    }
+
+    const clientIp = getClientIp(req);
+    const emailIpKey = `email_send:ip:${clientIp}`;
+    const emailIpGuard = evaluateBucket(loginGuardBuckets.get(emailIpKey), 20);
+    if (!emailIpGuard.allowed) {
+      res.status(429).json({
+        ok: false,
+        delivered: false,
+        error: `Trop d'e-mails envoyés depuis cette adresse. Réessayez dans ${emailIpGuard.remainingSeconds}s.`,
+      });
+      return;
+    }
+    recordBucketFailure(emailIpKey, 20);
+
     const body = (req.body || {}) as SendEmailPayload;
     const to = sanitizeHeaderLine(String(body.to || ''));
     const subject = sanitizeHeaderLine(String(body.subject || ''));

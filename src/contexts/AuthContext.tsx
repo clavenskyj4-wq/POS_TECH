@@ -454,6 +454,12 @@ export const AuthProvider: React.FC<{
         throw new Error('Supabase non configuré. Utilisez la connexion locale ou configurez vos clés dans Paramètres.');
       }
       const rawIdentifier = identifier.trim();
+      if (!rawIdentifier) {
+        throw new Error("Veuillez saisir votre e-mail ou votre nom d'utilisateur.");
+      }
+      if (!password || !password.trim()) {
+        throw new Error('Veuillez saisir votre mot de passe.');
+      }
       const lockKey = rawIdentifier.toLowerCase();
       const localLock = getAuthLockStatus('login', lockKey);
       if (localLock.locked) {
@@ -655,6 +661,7 @@ export const AuthProvider: React.FC<{
         if (data.user && data.session) {
           setSupabaseEmail(data.user.email || email.trim());
           setSupabaseUserId(data.user.id);
+          const cachedPasswordHash = await hashPasswordSecure(password).catch(() => undefined);
           const now = new Date().toISOString();
           const newProfile: Profile = {
             id: data.user.id,
@@ -662,6 +669,7 @@ export const AuthProvider: React.FC<{
             ...(cleanUsername ? { username: cleanUsername } : {}),
             email: email.trim(),
             is_platform_super_admin: false,
+            ...(cachedPasswordHash ? { local_password_hash: cachedPasswordHash } : {}),
             created_at: now,
             updated_at: now,
           };
@@ -756,6 +764,12 @@ export const AuthProvider: React.FC<{
   const signInLocal = useCallback(
     async (identifier: string, password?: string): Promise<{ email: string }> => {
       const cleanIdentifier = identifier.trim().toLowerCase();
+      if (!cleanIdentifier) {
+        throw new Error("Veuillez saisir votre e-mail ou votre nom d'utilisateur.");
+      }
+      if (!password || !password.trim()) {
+        throw new Error('Veuillez saisir votre mot de passe.');
+      }
       const localLock = getAuthLockStatus('login', cleanIdentifier);
       if (localLock.locked) {
         throw new Error(
@@ -792,23 +806,23 @@ export const AuthProvider: React.FC<{
           'Votre accès à l’entreprise a été désactivé par votre administrateur.'
         );
       }
-      if (found.local_password_hash) {
-        if (!password || !password.trim()) {
-          throw new Error('Veuillez saisir votre mot de passe.');
-        }
-        const isValid = await verifyPasswordSecure(password, found.local_password_hash);
-        if (!isValid) {
-          const nextLock = recordAuthFailure('login', cleanIdentifier);
-          await syncServerLoginGuard('fail', cleanIdentifier);
-          if (nextLock.locked) {
-            throw new Error(
-              `Mot de passe incorrect. Trop d'essais : accès bloqué pendant ${formatLockCountdown(nextLock.remainingSeconds)}.`
-            );
-          }
+      if (!found.local_password_hash) {
+        throw new Error(
+          'Aucun mot de passe local configuré pour ce compte. Connectez-vous avec Supabase/Google en ligne ou réinitialisez le mot de passe via un administrateur.'
+        );
+      }
+      const isValid = await verifyPasswordSecure(password, found.local_password_hash);
+      if (!isValid) {
+        const nextLock = recordAuthFailure('login', cleanIdentifier);
+        await syncServerLoginGuard('fail', cleanIdentifier);
+        if (nextLock.locked) {
           throw new Error(
-            `Mot de passe incorrect. (${nextLock.attemptsRemaining} tentative(s) restante(s) avant blocage)`
+            `Mot de passe incorrect. Trop d'essais : accès bloqué pendant ${formatLockCountdown(nextLock.remainingSeconds)}.`
           );
         }
+        throw new Error(
+          `Mot de passe incorrect. (${nextLock.attemptsRemaining} tentative(s) restante(s) avant blocage)`
+        );
       }
       clearAuthFailures('login', cleanIdentifier);
       syncServerLoginGuard('reset', cleanIdentifier).catch(() => {});

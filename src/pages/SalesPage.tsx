@@ -15,6 +15,7 @@ import {
   ShoppingCart,
   Trash2,
   Wallet,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../offline/dexieDb';
@@ -23,10 +24,19 @@ import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { useDrafts } from '../contexts/DraftContext';
 import { Modal } from '../components/common/Modal';
+import {
+  QuickAddFkButton,
+  QuickCustomerModal,
+  QuickProductModal,
+} from '../components/common/QuickEntityModals';
 import { ThermalReceiptModal } from '../components/pos/ThermalReceiptModal';
 import { ReceiptVerifierModal } from '../components/pos/ReceiptVerifierModal';
 import { recordSaleBalancePayment, voidOrRefundSale } from '../services/posService';
 import { PAYMENT_METHOD_LABELS } from '../services/receiptService';
+import {
+  exportSalesHistoryExcel,
+  exportSalesHistoryPdf,
+} from '../services/reportService';
 import {
   createQuote,
   exportQuotePdf,
@@ -53,6 +63,9 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenReturn, onOpenPos })
   const [mainTab, setMainTab] = useState<'sales' | 'quotes'>('sales');
   const [search, setSearch] = useState('');
   const [dateFilter, setDateFilter] = useState('');
+  const [exportBusy, setExportBusy] = useState(false);
+  const [quickCustomerOpen, setQuickCustomerOpen] = useState(false);
+  const [quickProductLineIdx, setQuickProductLineIdx] = useState<number | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | Sale['status']>('all');
 
   const [selectedSale, setSelectedSale] = useState<Sale | null>(null);
@@ -357,6 +370,53 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenReturn, onOpenPos })
               Devis &amp; Proforma ({quotes.length})
             </button>
           </div>
+          {mainTab === 'sales' && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!activeTenant || !settings) return;
+                  exportSalesHistoryExcel({
+                    tenant: activeTenant,
+                    settings,
+                    sales: filtered,
+                    saleItems: allItems,
+                    filterLabel: dateFilter ? `Date : ${dateFilter}` : 'Historique filtré',
+                  });
+                  showToast('Export Excel réussi', `${filtered.length} vente(s) exportée(s) en Excel.`, 'success');
+                }}
+                title="Exporter les ventes affichées au format Excel (.xlsx)"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50/40 text-[#071F49] text-xs font-bold shadow-xs"
+              >
+                <FileSpreadsheet className="w-4 h-4 text-[#10B981]" />
+                Excel
+              </button>
+              <button
+                type="button"
+                disabled={exportBusy}
+                onClick={async () => {
+                  if (!activeTenant || !settings) return;
+                  setExportBusy(true);
+                  try {
+                    await exportSalesHistoryPdf({
+                      tenant: activeTenant,
+                      settings,
+                      sales: filtered,
+                      filterLabel: dateFilter ? `Date : ${dateFilter}` : 'Historique filtré',
+                    });
+                    showToast('Export PDF réussi', `${filtered.length} vente(s) exportée(s) en PDF.`, 'success');
+                  } finally {
+                    setExportBusy(false);
+                  }
+                }}
+                title="Exporter les ventes affichées au format PDF"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-white border border-slate-200 hover:border-[#EF4444] hover:bg-red-50/40 text-[#071F49] text-xs font-bold shadow-xs disabled:opacity-60"
+              >
+                <FileDown className="w-4 h-4 text-[#EF4444]" />
+                {exportBusy ? 'PDF...' : 'PDF'}
+              </button>
+            </>
+          )}
           {mainTab === 'quotes' && (
             <button
               type="button"
@@ -720,46 +780,46 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenReturn, onOpenPos })
       >
         {selectedSale && (
           <div className="space-y-4">
-            <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+            <div className="grid grid-cols-2 gap-3 text-[13px] bg-slate-50 p-4 rounded-xl border border-slate-300">
               <div>
-                <span className="text-slate-500">Date :</span>
+                <span className="text-xs font-semibold text-slate-700">Date :</span>
                 <p className="font-bold text-[#071F49]">{formatDateTime(selectedSale.created_at)}</p>
               </div>
               <div>
-                <span className="text-slate-500">Caissier :</span>
+                <span className="text-xs font-semibold text-slate-700">Caissier :</span>
                 <p className="font-bold text-[#071F49]">{selectedSale.cashier_name}</p>
               </div>
               <div>
-                <span className="text-slate-500">Client :</span>
+                <span className="text-xs font-semibold text-slate-700">Client :</span>
                 <p className="font-bold text-[#071F49]">{selectedSale.customer_name || 'Client comptoir'}</p>
               </div>
               <div>
-                <span className="text-slate-500">Statut :</span>
+                <span className="text-xs font-semibold text-slate-700">Statut :</span>
                 <div className="mt-0.5">{statusBadge(selectedSale.status, selectedSale.payment_method)}</div>
               </div>
             </div>
 
-            <div className="border rounded-xl overflow-hidden border-slate-200">
-              <table className="w-full text-xs">
-                <thead className="bg-slate-50 border-b border-slate-200">
+            <div className="border rounded-xl overflow-hidden border-slate-300">
+              <table className="w-full text-[13px]">
+                <thead className="bg-slate-100 border-b border-slate-300 text-xs font-bold text-[#071F49]">
                   <tr>
-                    <th className="py-2 px-3 text-left">Produit</th>
-                    <th className="py-2 px-3 text-center">Qté</th>
-                    <th className="py-2 px-3 text-right">P.U.</th>
-                    <th className="py-2 px-3 text-right">Total</th>
+                    <th className="py-2.5 px-3 text-left">Produit</th>
+                    <th className="py-2.5 px-3 text-center">Qté</th>
+                    <th className="py-2.5 px-3 text-right">P.U.</th>
+                    <th className="py-2.5 px-3 text-right">Total</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-slate-200">
                   {allItems
                     .filter((i) => i.sale_id === selectedSale.id)
                     .map((item) => (
                       <tr key={item.id}>
-                        <td className="py-2 px-3 font-semibold">{item.product_name}</td>
-                        <td className="py-2 px-3 text-center tabular-nums">{item.quantity}</td>
-                        <td className="py-2 px-3 text-right tabular-nums">
+                        <td className="py-2.5 px-3 font-semibold text-[#071F49]">{item.product_name}</td>
+                        <td className="py-2.5 px-3 text-center tabular-nums font-semibold">{item.quantity}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums font-medium">
                           {formatCurrency(item.unit_price, currency)}
                         </td>
-                        <td className="py-2 px-3 text-right font-bold tabular-nums">
+                        <td className="py-2.5 px-3 text-right font-bold tabular-nums text-[#071F49]">
                           {formatCurrency(item.line_total, currency)}
                         </td>
                       </tr>
@@ -989,18 +1049,25 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenReturn, onOpenPos })
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Client</label>
-              <select
-                value={qCustomerId}
-                onChange={(e) => setQCustomerId(e.target.value)}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white font-semibold"
-              >
-                <option value="">Client comptoir</option>
-                {customers.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.full_name}
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={qCustomerId}
+                  onChange={(e) => setQCustomerId(e.target.value)}
+                  className="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white font-semibold"
+                >
+                  <option value="">Client comptoir</option>
+                  {customers.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.full_name}
+                    </option>
+                  ))}
+                </select>
+                <QuickAddFkButton
+                  onClick={() => setQuickCustomerOpen(true)}
+                  title="Ajouter un nouveau client sans fermer le devis"
+                  label="+"
+                />
+              </div>
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Valable jusqu&apos;au</label>
@@ -1047,7 +1114,7 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenReturn, onOpenPos })
                         prev.map((row, k) => (k === idx ? { ...row, productId: e.target.value } : row))
                       )
                     }
-                    className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white"
+                    className="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-xs bg-white"
                   >
                     {products.map((p) => (
                       <option key={p.id} value={p.id}>
@@ -1055,6 +1122,11 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenReturn, onOpenPos })
                       </option>
                     ))}
                   </select>
+                  <QuickAddFkButton
+                    onClick={() => setQuickProductLineIdx(idx)}
+                    title="Créer un nouveau produit sans fermer ce devis"
+                    label="+"
+                  />
                   <input
                     type="number"
                     min="1"
@@ -1193,6 +1265,23 @@ export const SalesPage: React.FC<SalesPageProps> = ({ onOpenReturn, onOpenPos })
           </div>
         )}
       </Modal>
+
+      <QuickCustomerModal
+        isOpen={quickCustomerOpen}
+        onClose={() => setQuickCustomerOpen(false)}
+        onCreated={(c) => setQCustomerId(c.id)}
+      />
+      <QuickProductModal
+        isOpen={quickProductLineIdx !== null}
+        onClose={() => setQuickProductLineIdx(null)}
+        onCreated={(prod) => {
+          if (quickProductLineIdx === null) return;
+          const idx = quickProductLineIdx;
+          setQLines((prev) =>
+            prev.map((row, k) => (k === idx ? { ...row, productId: prod.id } : row))
+          );
+        }}
+      />
     </div>
   );
 };

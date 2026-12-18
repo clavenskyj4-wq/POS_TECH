@@ -207,13 +207,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
 
   const [isTenantLinked, setIsTenantLinked] = useState<boolean>(false);
   const [cloudCompanyName, setCloudCompanyName] = useState(activeTenant?.name || 'Mon Commerce Plus');
-  const [cloudCompanyEmail, setCloudCompanyEmail] = useState(supabaseEmail || activeTenant?.email || '');
+  const [cloudCompanyEmail, setCloudCompanyEmail] = useState('');
   const [importDemoCatalog, setImportDemoCatalog] = useState(true);
 
   useEffect(() => {
     setCloudCompanyName(activeTenant?.name || 'Mon Commerce Plus');
-    setCloudCompanyEmail((prev) => prev || supabaseEmail || activeTenant?.email || '');
-  }, [activeTenant?.name, activeTenant?.email, supabaseEmail]);
+  }, [activeTenant?.name]);
 
   useEffect(() => {
     let active = true;
@@ -1791,6 +1790,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
                       <input
                         type="email"
                         required
+                        autoComplete="off"
                         value={cloudCompanyEmail}
                         onChange={(e) => setCloudCompanyEmail(e.target.value)}
                         placeholder="contact@entreprise.com"

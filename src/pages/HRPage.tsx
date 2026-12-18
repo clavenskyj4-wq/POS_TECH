@@ -28,6 +28,11 @@ import { useToast } from '../contexts/ToastContext';
 import { Modal } from '../components/common/Modal';
 import { ConfirmModal } from '../components/common/ConfirmModal';
 import { PhoneInput } from '../components/common/PhoneInput';
+import {
+  QuickAddFkButton,
+  QuickEmployeeModal,
+  QuickStoreModal,
+} from '../components/common/QuickEntityModals';
 import { formatDate, formatCurrency, generateUuid } from '../utils/formatters';
 import { compressImageFileToDataUrl } from '../utils/imageHelper';
 import { RequiredMark, validateFormRequiredFields } from '../utils/formValidation';
@@ -223,6 +228,8 @@ export const HRPage: React.FC = () => {
   });
   const [payConfirmTarget, setPayConfirmTarget] = useState<EmployeePayroll | null>(null);
   const [logExpenseOnPay, setLogExpenseOnPay] = useState(true);
+  const [quickStoreOpen, setQuickStoreOpen] = useState(false);
+  const [quickEmployeeTarget, setQuickEmployeeTarget] = useState<'att' | 'leave' | 'payroll' | null>(null);
 
   // Dexie live queries
   const employees =
@@ -1846,18 +1853,24 @@ export const HRPage: React.FC = () => {
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-600 mb-1">Magasin affecté</label>
-              <select
-                value={empForm.store_id}
-                onChange={(e) => setEmpForm((prev) => ({ ...prev, store_id: e.target.value }))}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-              >
-                <option value="">Tous / Siège</option>
-                {stores.map((st) => (
-                  <option key={st.id} value={st.id}>
-                    {st.name}
-                  </option>
-                ))}
-              </select>
+              <div className="flex items-center gap-2">
+                <select
+                  value={empForm.store_id}
+                  onChange={(e) => setEmpForm((prev) => ({ ...prev, store_id: e.target.value }))}
+                  className="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+                >
+                  <option value="">Tous / Siège</option>
+                  {stores.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.name}
+                    </option>
+                  ))}
+                </select>
+                <QuickAddFkButton
+                  onClick={() => setQuickStoreOpen(true)}
+                  title="Créer un nouveau magasin sans fermer la fiche employé"
+                />
+              </div>
             </div>
 
             <div>
@@ -2102,20 +2115,26 @@ export const HRPage: React.FC = () => {
             <label className="block text-xs font-semibold text-slate-600 mb-1">
               Employé <RequiredMark />
             </label>
-            <select
-              required
-              value={attForm.employee_id}
-              onChange={(e) => setAttForm((prev) => ({ ...prev, employee_id: e.target.value }))}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              {employees
-                .filter((e) => e.status !== 'terminated')
-                .map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.full_name} ({e.employee_code})
-                  </option>
-                ))}
-            </select>
+            <div className="flex items-center gap-2">
+              <select
+                required
+                value={attForm.employee_id}
+                onChange={(e) => setAttForm((prev) => ({ ...prev, employee_id: e.target.value }))}
+                className="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+              >
+                {employees
+                  .filter((e) => e.status !== 'terminated')
+                  .map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.full_name} ({e.employee_code})
+                    </option>
+                  ))}
+              </select>
+              <QuickAddFkButton
+                onClick={() => setQuickEmployeeTarget('att')}
+                title="Créer un nouvel employé sans fermer ce pointage"
+              />
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -2204,20 +2223,26 @@ export const HRPage: React.FC = () => {
             <label className="block text-xs font-semibold text-slate-600 mb-1">
               Employé <RequiredMark />
             </label>
-            <select
-              required
-              value={leaveForm.employee_id}
-              onChange={(e) => setLeaveForm((prev) => ({ ...prev, employee_id: e.target.value }))}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              {employees
-                .filter((e) => e.status !== 'terminated')
-                .map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.full_name} ({e.employee_code})
-                  </option>
-                ))}
-            </select>
+            <div className="flex items-center gap-2">
+              <select
+                required
+                value={leaveForm.employee_id}
+                onChange={(e) => setLeaveForm((prev) => ({ ...prev, employee_id: e.target.value }))}
+                className="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+              >
+                {employees
+                  .filter((e) => e.status !== 'terminated')
+                  .map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.full_name} ({e.employee_code})
+                    </option>
+                  ))}
+              </select>
+              <QuickAddFkButton
+                onClick={() => setQuickEmployeeTarget('leave')}
+                title="Créer un nouvel employé sans fermer cette demande"
+              />
+            </div>
           </div>
           <div>
             <label className="block text-xs font-semibold text-slate-600 mb-1">Type de congé</label>
@@ -2304,27 +2329,33 @@ export const HRPage: React.FC = () => {
             <label className="block text-xs font-semibold text-slate-600 mb-1">
               Employé <RequiredMark />
             </label>
-            <select
-              required
-              value={payrollForm.employee_id}
-              onChange={(e) => {
-                const emp = employees.find((item) => item.id === e.target.value);
-                setPayrollForm((prev) => ({
-                  ...prev,
-                  employee_id: e.target.value,
-                  base_salary: emp ? String(emp.base_salary) : prev.base_salary,
-                }));
-              }}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
-            >
-              {employees
-                .filter((e) => e.status !== 'terminated')
-                .map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.full_name} ({e.employee_code})
-                  </option>
-                ))}
-            </select>
+            <div className="flex items-center gap-2">
+              <select
+                required
+                value={payrollForm.employee_id}
+                onChange={(e) => {
+                  const emp = employees.find((item) => item.id === e.target.value);
+                  setPayrollForm((prev) => ({
+                    ...prev,
+                    employee_id: e.target.value,
+                    base_salary: emp ? String(emp.base_salary) : prev.base_salary,
+                  }));
+                }}
+                className="flex-1 min-w-0 rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"
+              >
+                {employees
+                  .filter((e) => e.status !== 'terminated')
+                  .map((e) => (
+                    <option key={e.id} value={e.id}>
+                      {e.full_name} ({e.employee_code})
+                    </option>
+                  ))}
+              </select>
+              <QuickAddFkButton
+                onClick={() => setQuickEmployeeTarget('payroll')}
+                title="Créer un nouvel employé sans fermer le bulletin"
+              />
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -2482,6 +2513,31 @@ export const HRPage: React.FC = () => {
         message={`Souhaitez-vous supprimer définitivement ${deleteEmpTarget?.full_name || 'cet employé'} ainsi que ses pointages, congés et bulletins ?`}
         confirmLabel="Supprimer définitivement"
         severity="danger"
+      />
+
+      <QuickStoreModal
+        isOpen={quickStoreOpen}
+        onClose={() => setQuickStoreOpen(false)}
+        onCreated={(store) => setEmpForm((prev) => ({ ...prev, store_id: store.id }))}
+      />
+
+      <QuickEmployeeModal
+        isOpen={quickEmployeeTarget !== null}
+        onClose={() => setQuickEmployeeTarget(null)}
+        onCreated={(emp) => {
+          if (quickEmployeeTarget === 'att') {
+            setAttForm((prev) => ({ ...prev, employee_id: emp.id }));
+          } else if (quickEmployeeTarget === 'leave') {
+            setLeaveForm((prev) => ({ ...prev, employee_id: emp.id }));
+          } else if (quickEmployeeTarget === 'payroll') {
+            setPayrollForm((prev) => ({
+              ...prev,
+              employee_id: emp.id,
+              base_salary: String(emp.base_salary),
+            }));
+          }
+          setQuickEmployeeTarget(null);
+        }}
       />
     </div>
   );
