@@ -9,6 +9,13 @@ import {
   fetchSafeExternalImage,
   searchOnlineProductImagesServer,
 } from './src/server/productImageSearch.ts';
+import {
+  computeTrialFingerprints,
+  isPhoneOtpRecentlyVerified,
+  issueTrialOtp,
+  verifyServerTurnstile,
+  verifyTrialOtp,
+} from './src/server/trialSecurityServer.ts';
 
 dotenv.config();
 
@@ -318,6 +325,11 @@ async function startServer() {
   });
 
   app.post('/api/emails/send', async (req, res) => {
+    if (req.headers['x-requested-with'] !== 'POS_TECH') {
+      res.status(403).json({ ok: false, delivered: false, error: 'En-tête de sécurité manquant.' });
+      return;
+    }
+
     const originHeader = String(req.headers.origin || req.headers.referer || '').trim();
     const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '').trim();
     if (originHeader && hostHeader) {
@@ -348,7 +360,7 @@ async function startServer() {
 
     const body = (req.body || {}) as SendEmailPayload;
     const to = sanitizeHeaderLine(String(body.to || ''));
-    const subject = sanitizeHeaderLine(String(body.subject || ''));
+    const subject = sanitizeHeaderLine(String(body.subject || '')).slice(0, 200);
     const html = String(body.html || '');
     const text = String(body.text || '');
     const replyTo = body.replyTo ? sanitizeHeaderLine(String(body.replyTo)) : undefined;
@@ -359,6 +371,10 @@ async function startServer() {
     }
     if (!subject || (!html && !text)) {
       res.status(400).json({ ok: false, delivered: false, error: 'Objet et contenu requis.' });
+      return;
+    }
+    if (html.length > 150_000 || text.length > 50_000) {
+      res.status(413).json({ ok: false, delivered: false, error: 'Contenu e-mail trop volumineux.' });
       return;
     }
 
@@ -651,6 +667,122 @@ async function startServer() {
         error: err instanceof Error ? err.message : "Impossible de charger l'image externe.",
       });
     }
+  });
+
+  // Server-side Free Trial Security API (HMAC fingerprinting, OTP, Turnstile)
+  app.post('/api/trial/fingerprint', async (req, res) => {
+    const forwarded = req.headers['x-forwarded-for'];
+    const clientIp = typeof forwarded === 'string'
+      ? forwarded.split(',')[0].trim()
+      : req.socket.remoteAddress || 'unknown';
+
+    const captchaPassed = await verifyServerTurnstile(
+      typeof req.body?.turnstileToken === 'string' ? req.body.turnstileToken : undefined,
+      clientIp
+    );
+    if (!captchaPassed) {
+      res.status(403).json({ error: 'Vérification anti-bot échouée.' });
+      return;
+    }
+
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone : '';
+    const fps = computeTrialFingerprints({
+      email: typeof req.body?.email === 'string' ? req.body.email : '',
+      phone,
+      taxId: typeof req.body?.taxId === 'string' ? req.body.taxId : '',
+      registrationNumber: typeof req.body?.registrationNumber === 'string' ? req.body.registrationNumber : '',
+      name: typeof req.body?.name === 'string' ? req.body.name : '',
+      city: typeof req.body?.city === 'string' ? req.body.city : '',
+      ip: clientIp,
+      deviceSignal: typeof req.body?.deviceSignal === 'string' ? req.body.deviceSignal : '',
+    });
+
+    res.json({
+      ok: true,
+      serverNow: new Date().toISOString(),
+      emailHash: fps.emailHash,
+      phoneHash: fps.phoneHash,
+      taxIdHash: fps.taxIdHash,
+      regNumberHash: fps.regNumberHash,
+      nameCityHash: fps.nameCityHash,
+      ipHash: fps.ipHash,
+      deviceHash: fps.deviceHash,
+      phoneVerified: isPhoneOtpRecentlyVerified(phone),
+      captchaPassed,
+    });
+  });
+
+  app.post('/api/trial/otp/send', async (req, res) => {
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    const email = typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    const issued = issueTrialOtp(phone);
+    if (!issued.ok || !issued.code) {
+      res.status(400).json({ ok: false, error: issued.error || 'Envoi OTP impossible.' });
+      return;
+    }
+
+    let delivered = false;
+    let channel: 'sms' | 'email' | 'none' = 'none';
+    const smsWebhook = process.env.SMS_WEBHOOK_URL?.trim();
+    const smsApiKey = process.env.SMS_API_KEY?.trim();
+
+    if (smsWebhook) {
+      try {
+        const smsRes = await fetch(smsWebhook, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(smsApiKey ? { Authorization: `Bearer ${smsApiKey}` } : {}),
+          },
+          body: JSON.stringify({
+            to: phone,
+            message: `POS_TECH : votre code de vérification est ${issued.code} (valable 10 minutes).`,
+          }),
+        });
+        if (smsRes.ok) {
+          delivered = true;
+          channel = 'sms';
+        }
+      } catch {
+        delivered = false;
+      }
+    }
+
+    if (!delivered && isSimpleValidEmail(email)) {
+      const emailRes = await sendServerEmail({
+        to: email,
+        subject: 'POS_TECH — Code de vérification de votre essai gratuit',
+        text: `Votre code de vérification POS_TECH est : ${issued.code}. Il est valable 10 minutes.`,
+        html: `<p>Bonjour,</p><p>Votre code de vérification POS_TECH pour l’activation de votre essai gratuit est :</p><p style="font-size:24px;font-weight:700;letter-spacing:4px;color:#071B3B;">${issued.code}</p><p>Ce code expire dans 10 minutes. Ne le partagez avec personne.</p>`,
+      });
+      if (emailRes.delivered) {
+        delivered = true;
+        channel = 'email';
+      }
+    }
+
+    res.json({
+      ok: true,
+      delivered,
+      channel,
+      expiresAt: issued.expiresAt,
+      message: delivered
+        ? channel === 'sms'
+          ? 'Code envoyé par SMS à votre numéro.'
+          : 'Passerelle SMS non configurée : code envoyé par e-mail à votre adresse.'
+        : 'Aucune passerelle SMS ou SMTP n’est configurée. Vous pouvez poursuivre la demande (vérification complémentaire côté serveur).',
+    });
+  });
+
+  app.post('/api/trial/otp/verify', (req, res) => {
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    const result = verifyTrialOtp(phone, code);
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
   });
 
   if (!isProduction) {

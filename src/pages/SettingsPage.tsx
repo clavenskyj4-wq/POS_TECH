@@ -56,6 +56,9 @@ import {
 import { recordAuditEvent } from '../services/auditService';
 import { PhoneInput } from '../components/common/PhoneInput';
 import { ConfirmModal } from '../components/common/ConfirmModal';
+import { TrialCountdownCard } from '../components/common/TrialCountdownCard';
+import { AppearanceSettingsPanel } from '../components/settings/AppearanceSettingsPanel';
+import { LabelTemplatesSettingsPanel } from '../components/settings/LabelTemplatesSettingsPanel';
 import { CURRENCY_SYMBOLS, DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from '../utils/currencies';
 import { formatCurrency, formatDateTime, generateUuid } from '../utils/formatters';
 import { compressImageFileToDataUrl } from '../utils/imageHelper';
@@ -80,7 +83,7 @@ import type {
   MobileMoneyTxType,
 } from '../types/database';
 
-export type SettingsTab = 'company' | 'mobile_money' | 'supabase' | 'sync';
+export type SettingsTab = 'company' | 'appearance' | 'labels' | 'billing' | 'mobile_money' | 'supabase' | 'sync';
 
 interface SettingsPageProps {
   initialTab?: SettingsTab;
@@ -141,8 +144,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
   });
   const [exchangeRates, setExchangeRates] = useState<Array<{ currency: string; rate: string }>>(() =>
     Object.entries(settings?.exchange_rates || {}).map(([currency, rate]) => ({
-      currency,
-      rate: String(rate),
+      currency: currency || '',
+      rate: String(rate ?? ''),
     }))
   );
 
@@ -157,21 +160,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
   useEffect(() => {
     if (activeTenant && settings) {
       setCompanyForm({
-        name: activeTenant.name,
-        phone: activeTenant.phone,
-        email: activeTenant.email,
+        name: activeTenant.name || '',
+        phone: activeTenant.phone || '',
+        email: activeTenant.email || '',
         website: activeTenant.website || '',
-        address: activeTenant.address,
-        city: activeTenant.city,
+        address: activeTenant.address || '',
+        city: activeTenant.city || '',
         logo_url: activeTenant.logo_url || '',
         signature_url: activeTenant.signature_url || '',
-        currency: settings.currency,
-        tax_rate: String(settings.tax_rate),
-        date_format: settings.date_format,
-        receipt_width: settings.receipt_width,
-        receipt_header: settings.receipt_header,
-        receipt_footer: settings.receipt_footer,
-        allow_partial_payments: settings.allow_partial_payments,
+        currency: settings.currency || DEFAULT_CURRENCY,
+        tax_rate: String(settings.tax_rate ?? 10),
+        date_format: settings.date_format || 'DD/MM/YYYY',
+        receipt_width: settings.receipt_width || '80mm',
+        receipt_header: settings.receipt_header || '',
+        receipt_footer: settings.receipt_footer || '',
+        allow_partial_payments: settings.allow_partial_payments ?? true,
         refund_auth_threshold: String(settings.refund_auth_threshold ?? 5000),
         inventory_variance_auth_threshold: String(settings.inventory_variance_auth_threshold ?? 5000),
         loyalty_enabled: settings.loyalty_enabled ?? true,
@@ -181,8 +184,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
       });
       setExchangeRates(
         Object.entries(settings.exchange_rates || {}).map(([currency, rate]) => ({
-          currency,
-          rate: String(rate),
+          currency: currency || '',
+          rate: String(rate ?? ''),
         }))
       );
       setFeeConfig(mergeMobileMoneyFees(settings.mobile_money_fees));
@@ -558,6 +561,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
           <div className="flex flex-wrap bg-white p-1 rounded-xl border border-slate-200">
             {[
               { id: 'company', label: 'Entreprise & Caisse', title: 'Configurer le profil commercial, logo, devise et tickets' },
+              { id: 'appearance', label: 'Apparence & Thème', title: 'Palettes de couleurs, boutons personnalisés et style de l’interface' },
+              { id: 'labels', label: 'Étiquettes & Flyers', title: 'Modèles de flyers/étiquettes produits, import personnalisé et code-barres automatique' },
+              ...(!desktopMode
+                ? [
+                    { id: 'billing', label: 'Abonnement et facturation', title: 'Suivre votre essai gratuit, expiration et formules disponibles' },
+                  ]
+                : []),
               { id: 'mobile_money', label: 'MonCash / NatCash', title: 'Définir les frais dynamiques MonCash et NatCash' },
               ...(!desktopMode
                 ? [
@@ -655,7 +665,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
                   <input
                     type="url"
                     placeholder="https://mon-site.com/logo.png"
-                    value={companyForm.logo_url.startsWith('data:') ? '' : companyForm.logo_url}
+                    value={(companyForm.logo_url || '').startsWith('data:') ? '' : companyForm.logo_url || ''}
                     onChange={(e) => setCompanyForm({ ...companyForm, logo_url: e.target.value })}
                     className="flex-1 min-w-[220px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
                   />
@@ -731,7 +741,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
                   <input
                     type="url"
                     placeholder="https://mon-site.com/signature.png"
-                    value={companyForm.signature_url.startsWith('data:') ? '' : companyForm.signature_url}
+                    value={(companyForm.signature_url || '').startsWith('data:') ? '' : companyForm.signature_url || ''}
                     onChange={(e) => setCompanyForm({ ...companyForm, signature_url: e.target.value })}
                     className="flex-1 min-w-[220px] rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
                   />
@@ -2093,6 +2103,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {tab === 'appearance' && <AppearanceSettingsPanel />}
+
+      {tab === 'labels' && <LabelTemplatesSettingsPanel />}
+
+      {tab === 'billing' && !desktopMode && (
+        <div className="space-y-5">
+          <div>
+            <h2 className="text-lg font-bold text-[#071B3B] dark:text-white">
+              Abonnement et facturation · Essai gratuit
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Suivi temps réel de votre période d’essai, échéance serveur et accès aux abonnements POS_TECH.
+            </p>
+          </div>
+          <TrialCountdownCard variant="billing" />
         </div>
       )}
 

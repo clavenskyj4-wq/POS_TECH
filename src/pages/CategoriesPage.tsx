@@ -58,7 +58,7 @@ export const CategoriesPage: React.FC = () => {
     setDraft('category', {
       modalOpen: true,
       editingId: cat.id,
-      form: { name: cat.name, icon: cat.icon, color: cat.color },
+      form: { name: cat.name || '', icon: cat.icon || 'Package', color: cat.color || '#0875F9' },
     });
   };
 

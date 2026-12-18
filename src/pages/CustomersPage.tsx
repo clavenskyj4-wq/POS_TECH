@@ -198,7 +198,7 @@ export const CustomersPage: React.FC = () => {
       modalOpen: true,
       editingId: c.id,
       form: {
-        full_name: c.full_name,
+        full_name: c.full_name || '',
         phone: c.phone || '',
         email: c.email || '',
         address: c.address || '',

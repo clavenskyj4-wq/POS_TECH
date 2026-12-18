@@ -130,7 +130,7 @@ export const SuppliersPage: React.FC = () => {
       modalOpen: true,
       editingId: s.id,
       form: {
-        name: s.name,
+        name: s.name || '',
         contact_name: s.contact_name || '',
         phone: s.phone || '',
         email: s.email || '',

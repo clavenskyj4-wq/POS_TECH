@@ -449,7 +449,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
 
     return (
       <div
-        className={`flex flex-col flex-1 h-full min-h-0 text-[#071F49] dark:text-slate-100 select-none ${
+        className={`app-sidebar-panel flex flex-col flex-1 h-full min-h-0 text-[#071F49] dark:text-slate-100 select-none transition-colors duration-200 ${
           isMobile
             ? 'bg-white/95 dark:bg-[#111B2E]/95 backdrop-blur-xl border-r border-slate-200/80 dark:border-slate-800 shadow-2xl'
             : 'bg-transparent border-r border-slate-200/80 dark:border-slate-800/90'
@@ -496,7 +496,7 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
               onClick={toggleSidebarCollapsed}
               title={collapsed ? 'Déplier le menu' : 'Réduire le menu'}
               aria-label={collapsed ? 'Déplier le menu' : 'Réduire le menu'}
-              className="p-1.5 rounded-lg bg-white/75 dark:bg-[#16233A] hover:bg-white dark:hover:bg-[#1D2D49] border border-slate-200/80 dark:border-slate-700 text-[#071F49] dark:text-slate-200 hover:text-[#0875F9] dark:hover:text-[#38BDF8] transition-colors shrink-0"
+              className="sidebar-collapse-btn p-1.5 rounded-lg bg-white/75 dark:bg-[#16233A] hover:bg-white dark:hover:bg-[#1D2D49] border border-slate-200/80 dark:border-slate-700 text-[#071F49] dark:text-slate-200 hover:text-[#0875F9] dark:hover:text-[#38BDF8] transition-colors shrink-0"
             >
               {collapsed ? (
                 <PanelLeftOpen className="w-4 h-4" />
@@ -1159,25 +1159,29 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
         {/* Page Viewport or Locked Expired Trial Screen */}
         <main className="flex-1 p-3 sm:p-4 lg:p-6 pb-28 lg:pb-12 overflow-x-hidden">
           {!desktopMode && trialStatus.isExpired && !isPlatformOwner ? (
-            <div className="max-w-xl mx-auto my-10 bg-white rounded-3xl border border-slate-200 p-8 text-center shadow-sm space-y-5">
-              <div className="w-14 h-14 rounded-2xl bg-red-50 text-[#EF4444] flex items-center justify-center mx-auto">
+            <div className="max-w-xl mx-auto my-10 bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 p-8 text-center shadow-sm space-y-5">
+              <div className="w-14 h-14 rounded-2xl bg-red-50 dark:bg-red-950/50 text-[#EF4444] flex items-center justify-center mx-auto">
                 <Lock className="w-7 h-7" />
               </div>
               <div className="space-y-2">
-                <h1 className="text-2xl font-extrabold text-[#071F49]">
-                  {trialStatus.isSuspended
-                    ? 'Accès entreprise suspendu'
-                    : `Période d’essai gratuit de ${trialStatus.trialDays} jours expirée`}
+                <h1 className="text-2xl font-extrabold text-[#071F49] dark:text-white">
+                  {trialStatus.isRejected
+                    ? 'Demande refusée'
+                    : trialStatus.isSuspended
+                      ? 'Accès entreprise suspendu'
+                      : 'ESSAI GRATUIT EXPIRÉ'}
                 </h1>
-                <p className="text-sm text-slate-600 leading-relaxed">
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                   {trialStatus.clockTamperDetected
                     ? `Une incohérence d’horloge système a été détectée. L’essai gratuit de ${trialStatus.trialDays} jours pour cet espace est désormais terminé.`
-                    : trialStatus.isSuspended
-                      ? 'Votre entreprise est actuellement suspendue par l’administration de POS_TECH.'
-                      : `Votre essai gratuit de ${trialStatus.trialDays} jours sur POS_TECH est arrivé à échéance. Toutes vos données restent en sécurité.`}
+                    : trialStatus.isRejected
+                      ? 'Votre demande d’activation d’essai n’a pas été retenue. Vous pouvez souscrire directement à un abonnement ou contacter l’administration.'
+                      : trialStatus.isSuspended
+                        ? 'Votre entreprise est actuellement suspendue par l’administration de POS_TECH.'
+                        : `Votre essai gratuit de ${trialStatus.trialDays} jours sur POS_TECH est arrivé à échéance. Toutes vos données commerciales restent conservées en sécurité.`}
                 </p>
-                <p className="text-xs font-semibold text-slate-500">
-                  Pour activer votre abonnement complet, contactez l’administrateur :{' '}
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  Assistance et activation :{' '}
                   <a href="mailto:manofthetech22@gmail.com" className="text-[#0866E9] underline">
                     manofthetech22@gmail.com
                   </a>
@@ -1186,12 +1190,19 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
               <div className="flex flex-wrap justify-center gap-3 pt-2">
                 <button
                   type="button"
+                  onClick={() => navigateTo('/tarifs')}
+                  className="px-5 py-2.5 rounded-xl bg-[#0866E9] hover:bg-[#0652BC] text-white text-xs font-bold whitespace-nowrap"
+                >
+                  Découvrir les abonnements
+                </button>
+                <button
+                  type="button"
                   onClick={async () => {
                     await refreshTrialStatus();
                     showToast('Vérification effectuée', 'Statut de licence actualisé depuis le serveur.', 'info');
                   }}
                   title="Vérifier si l'administrateur vient d'activer votre licence"
-                  className="px-5 py-2.5 rounded-xl bg-[#0875F9] hover:bg-[#0662D4] text-white text-xs font-bold"
+                  className="px-5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-[#071F49] dark:text-slate-100 text-xs font-bold whitespace-nowrap"
                 >
                   Vérifier l&apos;activation
                 </button>

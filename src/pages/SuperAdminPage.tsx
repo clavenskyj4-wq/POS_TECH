@@ -77,6 +77,7 @@ import {
 } from '../services/approvalEmailService';
 import { isPlatformSuperAdminEmail } from '../utils/superAdminAuth';
 import { Modal } from '../components/common/Modal';
+import { TrialSecurityPanel } from '../components/superadmin/TrialSecurityPanel';
 import type {
   ApprovalEmailType,
   EmailNotification,
@@ -90,7 +91,7 @@ import type {
   SubscriptionPlan,
 } from '../types/database';
 
-type SuperAdminTab = 'overview' | 'tenants' | 'accounts' | 'billing' | 'plans' | 'security';
+type SuperAdminTab = 'overview' | 'tenants' | 'accounts' | 'billing' | 'plans' | 'trial_security' | 'security';
 type TenantFilter = 'all' | 'pending_approval' | 'active' | 'trial' | 'expired' | 'suspended';
 type AccountFilter = 'all' | 'active' | 'suspended';
 
@@ -217,13 +218,13 @@ export const SuperAdminPage: React.FC = () => {
   useEffect(() => {
     syncPublicSaasPlansFromSupabase();
     syncIndependentTrialConfigFromSupabase().then((cfg) => {
-      setIndTrialEnabled(cfg.enabled);
-      setIndTrialDaysStr(String(cfg.trial_days));
-      setIndTrialUsersStr(cfg.max_users === null ? '' : String(cfg.max_users));
-      setIndTrialProductsStr(cfg.max_products === null ? '' : String(cfg.max_products));
-      setIndTrialStoresStr(cfg.max_stores === null ? '' : String(cfg.max_stores));
-      setIndTrialTitle(cfg.title);
-      setIndTrialDescription(cfg.description);
+      setIndTrialEnabled(Boolean(cfg.enabled));
+      setIndTrialDaysStr(String(cfg.trial_days ?? 7));
+      setIndTrialUsersStr(cfg.max_users == null ? '' : String(cfg.max_users));
+      setIndTrialProductsStr(cfg.max_products == null ? '' : String(cfg.max_products));
+      setIndTrialStoresStr(cfg.max_stores == null ? '' : String(cfg.max_stores));
+      setIndTrialTitle(cfg.title || '');
+      setIndTrialDescription(cfg.description || '');
     });
     if (isOnline) {
       syncRemoteTenantsAndAuth();
@@ -424,8 +425,12 @@ export const SuperAdminPage: React.FC = () => {
       const plus7DaysIso = new Date(Date.now() + 7 * 86400_000).toISOString();
       const tenant = await db.tenants.get(tenantId);
       const sub = await db.subscriptions.where('tenant_id').equals(tenantId).first();
+      const requestedPaidPlan: SubscriptionPlan | undefined =
+        tenant?.requested_plan && tenant.requested_plan !== 'trial'
+          ? tenant.requested_plan
+          : undefined;
       const effectivePlan: SubscriptionPlan =
-        planOverride || sub?.plan || tenant?.requested_plan || 'starter';
+        planOverride || sub?.plan || requestedPaidPlan || 'starter';
       const planDef =
         saasPlans.find((p) => p.code === effectivePlan) ||
         buildDefaultSaasPlans().find((p) => p.code === effectivePlan);
@@ -708,22 +713,30 @@ export const SuperAdminPage: React.FC = () => {
 
   const startEditSaasPlan = (plan: SaasPlanConfig) => {
     setPlanError(null);
-    setEditingPlan(plan);
+    const safeFeatures = Array.isArray(plan.features) ? plan.features : [];
+    setEditingPlan({
+      ...plan,
+      name: plan.name || '',
+      currency: plan.currency || 'HTG',
+      billing_period_label: plan.billing_period_label || '',
+      description: plan.description || '',
+      features: safeFeatures,
+    });
     setEditingPlanPriceStr(
-      plan.monthly_price === null || plan.monthly_price === undefined ? '' : String(plan.monthly_price)
+      plan.monthly_price == null ? '' : String(plan.monthly_price)
     );
-    setEditingPlanDurationValStr(String(plan.duration_value || 1));
+    setEditingPlanDurationValStr(String(plan.duration_value ?? 1));
     setEditingPlanDurationUnit(plan.duration_unit || 'months');
     setEditingPlanUsersStr(
-      plan.max_users === null || plan.max_users === undefined ? '' : String(plan.max_users)
+      plan.max_users == null ? '' : String(plan.max_users)
     );
     setEditingPlanProductsStr(
-      plan.max_products === null || plan.max_products === undefined ? '' : String(plan.max_products)
+      plan.max_products == null ? '' : String(plan.max_products)
     );
     setEditingPlanStoresStr(
-      plan.max_stores === null || plan.max_stores === undefined ? '' : String(plan.max_stores)
+      plan.max_stores == null ? '' : String(plan.max_stores)
     );
-    setEditingPlanFeaturesStr(plan.features.join('\n'));
+    setEditingPlanFeaturesStr(safeFeatures.join('\n'));
   };
 
   const handleSaveSaasPlan = async (e: React.FormEvent<HTMLFormElement>) => {
@@ -991,7 +1004,8 @@ export const SuperAdminPage: React.FC = () => {
             { id: 'accounts', label: 'Comptes Utilisateurs', icon: Users, title: 'Suspendre ou réactiver les comptes créés (hors Super Admin)' },
             { id: 'billing', label: 'Facturation SaaS', icon: Receipt, title: 'Factures SaaS, encaissements licences et revenus plateforme' },
             { id: 'plans', label: 'Plans & Tarifs Publics', icon: Crown, title: 'Configurer les formules Starter, Business et Premium' },
-            { id: 'security', label: 'Sécurité & Maintenance', icon: ShieldCheck, title: 'Outils plateforme, purge démo et état cloud' },
+            { id: 'trial_security', label: 'Protection des essais', icon: ShieldCheck, title: 'Sécurité SaaS : anti-abus, scores de risque, exceptions et audit des essais gratuits' },
+            { id: 'security', label: 'Sécurité & Maintenance', icon: Lock, title: 'Outils plateforme, purge démo et état cloud' },
           ].map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -1262,6 +1276,7 @@ export const SuperAdminPage: React.FC = () => {
             { id: 'accounts', label: 'Comptes' },
             { id: 'billing', label: 'Facturation' },
             { id: 'plans', label: 'Plans Publics' },
+            { id: 'trial_security', label: 'Protection essais' },
             { id: 'security', label: 'Maintenance' },
           ].map((item) => (
             <button
@@ -2681,6 +2696,8 @@ export const SuperAdminPage: React.FC = () => {
               </div>
             </div>
           )}
+
+          {tab === 'trial_security' && <TrialSecurityPanel />}
 
           {tab === 'security' && (
             <div className="space-y-5">

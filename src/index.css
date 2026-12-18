@@ -20,6 +20,24 @@
     --app-text-primary: #071F49;
     --app-text-secondary: #334155;
     --app-text-muted: #64748B;
+    --brand-primary: #0875F9;
+    --brand-primary-rgb: 8, 117, 249;
+    --brand-primary-hover: #0662D4;
+    --brand-primary-active: #044FC1;
+    --brand-primary-dark: #044FC1;
+    --brand-primary-light: #3B93FB;
+    --brand-primary-text: #0875F9;
+    --brand-primary-soft: rgba(8, 117, 249, 0.10);
+    --brand-primary-soft-hover: rgba(8, 117, 249, 0.16);
+    --brand-primary-border: rgba(8, 117, 249, 0.26);
+    --brand-on-primary: #FFFFFF;
+    --brand-secondary: #071F49;
+    --brand-secondary-rgb: 7, 31, 73;
+    --brand-secondary-hover: #0B2A63;
+    --brand-secondary-light: #0D3270;
+    --brand-on-secondary: #FFFFFF;
+    --brand-accent: #38BDF8;
+    --brand-btn-radius: 12px;
     color-scheme: light;
   }
 
@@ -34,6 +52,10 @@
     --app-text-primary: #F1F5F9;
     --app-text-secondary: #CBD5E1;
     --app-text-muted: #94A3B8;
+    --brand-primary-text: #60A5FA;
+    --brand-primary-soft: rgba(8, 117, 249, 0.18);
+    --brand-primary-soft-hover: rgba(8, 117, 249, 0.26);
+    --brand-primary-border: rgba(8, 117, 249, 0.42);
     color-scheme: dark;
   }
 
@@ -57,10 +79,10 @@
   }
 }
 
-/* Guaranteed opaque KPI & brand gradients with explicit solid fallback + standard sRGB linear-gradient */
+/* Guaranteed opaque KPI & brand gradients driven by active theme palette */
 .kpi-card-blue {
-  background-color: #0875F9;
-  background-image: linear-gradient(135deg, #0875F9 0%, #044FC1 100%);
+  background-color: var(--brand-primary);
+  background-image: linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-primary-dark) 100%);
 }
 
 .kpi-card-emerald {
@@ -79,23 +101,23 @@
 }
 
 .navy-panel-gradient {
-  background-color: #071F49;
-  background-image: linear-gradient(135deg, #071F49 0%, #0D3270 100%);
+  background-color: var(--brand-secondary);
+  background-image: linear-gradient(135deg, var(--brand-secondary) 0%, var(--brand-secondary-light) 100%);
 }
 
 .navy-hero-gradient {
-  background-color: #071B3B;
-  background-image: linear-gradient(180deg, #071B3B 0%, #0A2552 50%, #0D316B 100%);
+  background-color: var(--brand-secondary);
+  background-image: linear-gradient(180deg, var(--brand-secondary) 0%, var(--brand-secondary-hover) 50%, var(--brand-secondary-light) 100%);
 }
 
 .navy-cta-gradient {
-  background-color: #071B3B;
-  background-image: linear-gradient(90deg, #071B3B 0%, #0A2B66 50%, #0866E9 100%);
+  background-color: var(--brand-secondary);
+  background-image: linear-gradient(90deg, var(--brand-secondary) 0%, var(--brand-secondary-light) 55%, var(--brand-primary) 100%);
 }
 
 .blue-accent-bar {
-  background-color: #0875F9;
-  background-image: linear-gradient(90deg, #0875F9 0%, #38BDF8 100%);
+  background-color: var(--brand-primary);
+  background-image: linear-gradient(90deg, var(--brand-primary) 0%, var(--brand-accent) 100%);
 }
 
 /* Semantic dark-mode support for workspace modules and dialogs without touching solid CTAs, KPIs, or printable receipts */
@@ -214,6 +236,209 @@
   html.dark .no-dark-surface,
   html.dark .no-dark-surface * {
     color-scheme: light;
+  }
+
+  /* Dynamic canvas & palette mapping across the full workspace (Light & Dark) */
+  .app-theme-scope:where(.bg-\[\#F3F6FB\]),
+  .app-theme-scope :where(.bg-\[\#F3F6FB\]):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    background-color: var(--app-canvas);
+  }
+
+  html.dark .app-theme-scope:where(.dark\:bg-\[\#0B1220\]),
+  html.dark .app-theme-scope :where(.dark\:bg-\[\#0B1220\]):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    background-color: var(--app-canvas);
+  }
+
+  html.dark .app-theme-scope :where(.dark\:bg-\[\#111B2E\]):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    background-color: var(--app-surface);
+  }
+
+  html.dark .app-theme-scope :where(.dark\:bg-\[\#16233A\]):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    background-color: var(--app-surface-2);
+  }
+
+  html.dark .app-theme-scope :where(.dark\:bg-\[\#1D2D49\]):not(.no-dark-surface):not(.no-dark-surface *):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    background-color: var(--app-surface-3);
+  }
+
+  /* Primary Brand Color Overrides */
+  .app-theme-scope :where(.bg-\[\#0875F9\]):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    background-color: var(--brand-primary);
+  }
+
+  .app-theme-scope :where(.bg-\[\#0875F9\].text-white, .bg-\[\#0875F9\] .text-white):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    color: var(--brand-on-primary);
+  }
+
+  .app-theme-scope :where(.hover\:bg-\[\#0662D4\], .hover\:bg-\[\#0875F9\]):hover:not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    background-color: var(--brand-primary-hover);
+  }
+
+  .app-theme-scope :where(.bg-\[\#0875F9\]\/10, .bg-\[\#0875F9\]\/15, .bg-\[\#0875F9\]\/20):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    background-color: var(--brand-primary-soft);
+  }
+
+  .app-theme-scope :where(.hover\:bg-\[\#0875F9\]\/15, .hover\:bg-\[\#0875F9\]\/20):hover:not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    background-color: var(--brand-primary-soft-hover);
+  }
+
+  .app-theme-scope :where(.text-\[\#0875F9\], .text-\[\#044FC1\]):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    color: var(--brand-primary-text);
+  }
+
+  .app-theme-scope :where(.hover\:text-\[\#0875F9\]):hover:not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    color: var(--brand-primary-text);
+  }
+
+  .app-theme-scope :where(.text-\[\#38BDF8\]):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    color: var(--brand-accent);
+  }
+
+  .app-theme-scope :where(.hover\:text-\[\#38BDF8\]):hover:not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    color: var(--brand-accent);
+  }
+
+  .app-theme-scope :where(.border-\[\#0875F9\]):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    border-color: var(--brand-primary);
+  }
+
+  .app-theme-scope :where(.border-\[\#0875F9\]\/25, .border-\[\#0875F9\]\/30, .border-\[\#0875F9\]\/45):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    border-color: var(--brand-primary-border);
+  }
+
+  .app-theme-scope :where(.hover\:border-\[\#0875F9\]):hover:not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    border-color: var(--brand-primary);
+  }
+
+  .app-theme-scope :where(.focus\:border-\[\#0875F9\]):focus:not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    border-color: var(--brand-primary);
+  }
+
+  .app-theme-scope :where(.ring-\[\#0875F9\]):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    --tw-ring-color: var(--brand-primary);
+  }
+
+  .app-theme-scope :where(.ring-\[\#0875F9\]\/20):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    --tw-ring-color: var(--brand-primary-border);
+  }
+
+  .app-theme-scope :where(.accent-\[\#0875F9\]):not(.no-theme-override) {
+    accent-color: var(--brand-primary);
+  }
+
+  .app-theme-scope :where(.bg-\[\#044FC1\]):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    background-color: var(--brand-primary-dark);
+  }
+
+  .app-theme-scope :where(.bg-blue-50, .bg-blue-50\/40, .bg-blue-50\/60, .bg-blue-50\/70):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    background-color: var(--brand-primary-soft);
+  }
+
+  .app-theme-scope :where(.hover\:bg-blue-50, .hover\:bg-blue-50\/40, .hover\:bg-blue-50\/60):hover:not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    background-color: var(--brand-primary-soft-hover);
+  }
+
+  .app-theme-scope :where(.border-blue-200, .border-blue-100):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    border-color: var(--brand-primary-border);
+  }
+
+  /* Secondary / Deep Brand Color Overrides */
+  .app-theme-scope :where(.bg-\[\#071F49\], .bg-\[\#071B3B\]):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    background-color: var(--brand-secondary);
+  }
+
+  .app-theme-scope :where(.bg-\[\#071F49\].text-white, .bg-\[\#071B3B\].text-white):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    color: var(--brand-on-secondary);
+  }
+
+  .app-theme-scope :where(.hover\:bg-\[\#0B2A63\]):hover:not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *),
+  .app-theme-scope :where(.bg-\[\#0B2A63\]):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    background-color: var(--brand-secondary-hover);
+  }
+
+  html:not(.dark) .app-theme-scope :where(.text-\[\#071F49\], .text-\[\#071B3B\]):not(.no-dark-surface):not(.no-dark-surface *):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    color: var(--brand-secondary);
+  }
+
+  html:not(.dark) .app-theme-scope :where(.text-\[\#071F49\]\/85):not(.no-dark-surface):not(.no-dark-surface *):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    color: rgba(var(--brand-secondary-rgb), 0.85);
+  }
+
+  html:not(.dark) .app-theme-scope :where(.hover\:text-\[\#071F49\]):hover:not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    color: var(--brand-secondary);
+  }
+
+  .app-theme-scope :where(.border-\[\#071F49\], .border-\[\#071B3B\]):not(.no-theme-override):not(#thermal-receipt-print):not(#thermal-receipt-print *) {
+    border-color: var(--brand-secondary);
+  }
+
+  /* Primary Button Finish Modes: solid | gradient | soft */
+  html[data-button-style="gradient"] .app-theme-scope :where(button, a, label).bg-\[\#0875F9\]:not(.no-theme-override):not(#thermal-receipt-print *) {
+    background-image: linear-gradient(135deg, var(--brand-primary) 0%, var(--brand-accent) 160%);
+    box-shadow: 0 4px 14px -2px rgba(var(--brand-primary-rgb), 0.34);
+  }
+
+  html[data-button-style="gradient"] .app-theme-scope :where(button, a, label).bg-\[\#0875F9\]:hover:not(.no-theme-override):not(#thermal-receipt-print *) {
+    filter: brightness(0.95);
+  }
+
+  html[data-button-style="soft"] .app-theme-scope :where(button, a).bg-\[\#0875F9\]:not(.no-theme-override):not(#thermal-receipt-print *) {
+    background-color: var(--brand-primary-soft);
+    background-image: none;
+    color: var(--brand-primary-text);
+    border: 1px solid var(--brand-primary-border);
+    box-shadow: none;
+  }
+
+  html[data-button-style="soft"] .app-theme-scope :where(button, a).bg-\[\#0875F9\]:hover:not(.no-theme-override):not(#thermal-receipt-print *) {
+    background-color: var(--brand-primary);
+    color: var(--brand-on-primary);
+    border-color: var(--brand-primary);
+  }
+
+  /* Button Corner Radius Modes: sharp (6px) | rounded (12px) | pill (9999px) */
+  html[data-button-radius="sharp"] .app-theme-scope :where(button:not(.rounded-full):not(.no-theme-override), a.rounded-xl:not(.no-theme-override), a.rounded-lg:not(.no-theme-override)),
+  html[data-button-radius="pill"] .app-theme-scope :where(button:not(.rounded-full):not(.no-theme-override), a.rounded-xl:not(.no-theme-override), a.rounded-lg:not(.no-theme-override)) {
+    border-radius: var(--brand-btn-radius);
+  }
+
+  /* Keep icon-only square buttons proportional in sharp/pill modes */
+  html[data-button-radius="pill"] .app-theme-scope :where(button[class*="rounded-xl"], button[class*="rounded-lg"]):not(.no-theme-override) {
+    border-radius: 9999px;
+  }
+
+  /* Sidebar Surface Variants */
+  html[data-sidebar-style="surface"] .app-theme-scope .app-sidebar-panel {
+    background-color: var(--app-surface);
+  }
+
+  html[data-sidebar-style="tinted"] .app-theme-scope .app-sidebar-panel {
+    background-color: var(--brand-primary-soft);
+  }
+
+  html[data-sidebar-style="dark"] .app-theme-scope .app-sidebar-panel {
+    background-color: var(--brand-secondary);
+    border-right-color: rgba(255, 255, 255, 0.12);
+    color: #F8FAFC;
+  }
+
+  html[data-sidebar-style="dark"] .app-theme-scope .app-sidebar-panel :where(.text-\[\#071F49\], .text-\[\#071F49\]\/85, .text-slate-600, .text-slate-500, .dark\:text-slate-300):not(.bg-\[\#0875F9\]):not(.bg-\[\#0875F9\] *) {
+    color: rgba(241, 245, 249, 0.88);
+  }
+
+  html[data-sidebar-style="dark"] .app-theme-scope .app-sidebar-panel :where(.border-slate-200\/80, .dark\:border-slate-800\/90) {
+    border-color: rgba(255, 255, 255, 0.12);
+  }
+
+  html[data-sidebar-style="dark"] .app-theme-scope .app-sidebar-panel button:not(.bg-\[\#0875F9\]):hover {
+    background-color: rgba(255, 255, 255, 0.10);
+    color: #FFFFFF;
+  }
+
+  html[data-sidebar-style="dark"] .app-theme-scope .app-sidebar-panel .sidebar-collapse-btn {
+    background-color: rgba(255, 255, 255, 0.10);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: #F8FAFC;
   }
 }
 

@@ -63,6 +63,7 @@ import { ProductImage } from '../components/common/ProductImage';
 import { Modal } from '../components/common/Modal';
 import { ConfirmModal } from '../components/common/ConfirmModal';
 import { QuickAddFkButton, QuickCustomerModal } from '../components/common/QuickEntityModals';
+import { TrialCountdownCard } from '../components/common/TrialCountdownCard';
 import { PaymentModal } from '../components/pos/PaymentModal';
 import { completeSale, type CheckoutPaymentLine } from '../services/posService';
 import { DEFAULT_CURRENCY, getCurrencySymbol } from '../utils/currencies';
@@ -612,7 +613,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
       {/* Header Row */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-extrabold text-[#071F49] tracking-tight">Tableau de Bord</h1>
+          <h1 className="text-2xl font-extrabold text-[#071F49]">Tableau de Bord</h1>
           <p className="text-sm text-slate-500">Vue d'ensemble de votre activité commerciale</p>
         </div>
 
@@ -647,6 +648,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ onNavigate }) => {
           </div>
         </div>
       </div>
+
+      {/* Live server-synced Free Trial Countdown */}
+      <TrialCountdownCard variant="dashboard" />
 
       {/* 4 Solid Opaque KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

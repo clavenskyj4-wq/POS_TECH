@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Search,
@@ -31,6 +31,12 @@ import { useDrafts, type ProductDraft } from '../contexts/DraftContext';
 import { BrandLoader } from '../components/common/BrandLoader';
 import { ProductImage } from '../components/common/ProductImage';
 import { BarcodeSvg } from '../components/common/BarcodeSvg';
+import { ProductLabelPreview } from '../components/products/ProductLabelPreview';
+import {
+  BUILT_IN_LABEL_TEMPLATES,
+  LABEL_LAYOUT_OPTIONS,
+  mergeProductLabelConfig,
+} from '../utils/labelTemplates';
 import { Modal } from '../components/common/Modal';
 import { ConfirmModal } from '../components/common/ConfirmModal';
 import {
@@ -124,12 +130,33 @@ export const ProductsPage: React.FC = () => {
   const [bulkLabelsOpen, setBulkLabelsOpen] = useState(false);
   const [labelQuantities, setLabelQuantities] = useState<Record<string, number>>({});
   const [labelSearch, setLabelSearch] = useState('');
-  const [labelLayout, setLabelLayout] = useState<BarcodeLabelLayout>('a4_3x8');
-  const [labelShowPrice, setLabelShowPrice] = useState(true);
-  const [labelShowSku, setLabelShowSku] = useState(true);
-  const [labelShowExp, setLabelShowExp] = useState(false);
-  const [labelShowCompany, setLabelShowCompany] = useState(true);
+  const labelConfig = useMemo(
+    () => mergeProductLabelConfig(settings?.product_label_config),
+    [settings?.product_label_config]
+  );
+  const [labelTemplateId, setLabelTemplateId] = useState<string>(() => labelConfig.default_template_id);
+  const [labelLayout, setLabelLayout] = useState<BarcodeLabelLayout>(() => labelConfig.default_layout);
+  const [labelShowPrice, setLabelShowPrice] = useState(() => labelConfig.show_price);
+  const [labelShowSku, setLabelShowSku] = useState(() => labelConfig.show_sku);
+  const [labelShowExp, setLabelShowExp] = useState(() => labelConfig.show_expiration);
+  const [labelShowCompany, setLabelShowCompany] = useState(() => labelConfig.show_company_name);
   const [labelBusy, setLabelBusy] = useState(false);
+
+  useEffect(() => {
+    setLabelTemplateId(labelConfig.default_template_id);
+    setLabelLayout(labelConfig.default_layout);
+    setLabelShowPrice(labelConfig.show_price);
+    setLabelShowSku(labelConfig.show_sku);
+    setLabelShowExp(labelConfig.show_expiration);
+    setLabelShowCompany(labelConfig.show_company_name);
+  }, [
+    labelConfig.default_template_id,
+    labelConfig.default_layout,
+    labelConfig.show_price,
+    labelConfig.show_sku,
+    labelConfig.show_expiration,
+    labelConfig.show_company_name,
+  ]);
   const [importModalOpen, setImportModalOpen] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [quickCatOpen, setQuickCatOpen] = useState(false);
@@ -372,15 +399,15 @@ export const ProductsPage: React.FC = () => {
       editingId: p.id,
       imageMode: isRemoteUrl ? 'url' : 'file',
       form: {
-        name: p.name,
-        sku: p.sku,
-        barcode: p.barcode,
-        category_id: p.category_id,
-        purchase_price: String(p.purchase_price),
-        sale_price: String(p.sale_price),
-        stock_qty: String(p.stock_qty),
-        min_stock_threshold: String(p.min_stock_threshold),
-        unit: p.unit,
+        name: p.name || '',
+        sku: p.sku || '',
+        barcode: p.barcode || '',
+        category_id: p.category_id || '',
+        purchase_price: String(p.purchase_price ?? 0),
+        sale_price: String(p.sale_price ?? 0),
+        stock_qty: String(p.stock_qty ?? 0),
+        min_stock_threshold: String(p.min_stock_threshold ?? 0),
+        unit: p.unit || 'unité',
         expiration_date: p.expiration_date || '',
         supplier_id: p.supplier_id || '',
         image_url: p.image_url || '',
@@ -1584,18 +1611,94 @@ export const ProductsPage: React.FC = () => {
       >
         {barcodeModalProduct && (
           <div className="space-y-4">
-            <div className="text-center">
-              <div className="p-5 bg-white border-2 border-dashed border-slate-300 rounded-xl inline-block">
-                <p className="text-sm font-bold text-[#071F49]">{barcodeModalProduct.name}</p>
-                <p className="text-lg font-extrabold text-[#0875F9] my-1 tabular-nums">
-                  {formatCurrency(barcodeModalProduct.sale_price, currency)}
-                </p>
-                <div className="flex justify-center mt-2">
-                  <BarcodeSvg value={barcodeModalProduct.barcode} height={48} />
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    Modèle d&apos;étiquette / flyer
+                  </label>
+                  <select
+                    value={labelTemplateId}
+                    onChange={(e) => setLabelTemplateId(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-[#071F49]"
+                  >
+                    <optgroup label="Modèles intégrés">
+                      {BUILT_IN_LABEL_TEMPLATES.map((tpl) => (
+                        <option key={tpl.id} value={tpl.id}>
+                          {tpl.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                    {labelConfig.custom_templates.length > 0 && (
+                      <optgroup label="Vos modèles importés">
+                        {labelConfig.custom_templates.map((tpl) => (
+                          <option key={tpl.id} value={tpl.id}>
+                            {tpl.name} (importé)
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
                 </div>
-                <p className="text-[10px] font-semibold text-slate-400 mt-1">Code principal · {barcodeModalProduct.sku}</p>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                    Format d&apos;impression
+                  </label>
+                  <select
+                    value={labelLayout}
+                    onChange={(e) => setLabelLayout(e.target.value as BarcodeLabelLayout)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-[#071F49]"
+                  >
+                    {LABEL_LAYOUT_OPTIONS.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.shortLabel}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
-              <div className="flex justify-center gap-2 mt-3">
+
+              <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 flex justify-center">
+                <div className="w-full max-w-[320px]">
+                  <ProductLabelPreview
+                    product={barcodeModalProduct}
+                    config={labelConfig}
+                    templateId={labelTemplateId}
+                    companyName={activeTenant?.name || 'POS_TECH'}
+                    currency={currency}
+                    dateFormat={settings?.date_format}
+                    showCompanyName={labelShowCompany}
+                    showPrice={labelShowPrice}
+                    showSku={labelShowSku}
+                    showExpiration={labelShowExp}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await exportBarcodeLabelsPdf({
+                      companyName: activeTenant?.name || 'POS_TECH',
+                      currency,
+                      dateFormat: settings?.date_format,
+                      layout: labelLayout === 'thermal_58x40' ? 'a4_3x8' : labelLayout,
+                      showPrice: labelShowPrice,
+                      showSku: labelShowSku,
+                      showExpiration: labelShowExp,
+                      showCompanyName: labelShowCompany,
+                      labelConfig,
+                      templateId: labelTemplateId,
+                      items: [{ product: barcodeModalProduct, quantity: 1 }],
+                    });
+                    showToast('PDF généré', 'Étiquette téléchargée avec le code-barres.', 'success');
+                  }}
+                  title="Exporter cette étiquette ou ce flyer en PDF"
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#071F49] text-xs font-bold"
+                >
+                  Exporter PDF
+                </button>
                 <button
                   type="button"
                   onClick={() =>
@@ -1603,11 +1706,13 @@ export const ProductsPage: React.FC = () => {
                       companyName: activeTenant?.name || 'POS_TECH',
                       currency,
                       dateFormat: settings?.date_format,
-                      layout: settings?.receipt_width === '58mm' ? 'thermal_58x40' : 'a4_3x8',
-                      showPrice: true,
-                      showSku: true,
-                      showExpiration: Boolean(barcodeModalProduct.expiration_date),
-                      showCompanyName: true,
+                      layout: labelLayout,
+                      showPrice: labelShowPrice,
+                      showSku: labelShowSku,
+                      showExpiration: labelShowExp,
+                      showCompanyName: labelShowCompany,
+                      labelConfig,
+                      templateId: labelTemplateId,
                       items: [{ product: barcodeModalProduct, quantity: 1 }],
                     })
                   }
@@ -1694,7 +1799,32 @@ export const ProductsPage: React.FC = () => {
         size="lg"
       >
         <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 rounded-2xl bg-slate-50 border border-slate-200 p-3.5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 rounded-2xl bg-slate-50 border border-slate-200 p-3.5">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Modèle de flyer / étiquette</label>
+              <select
+                value={labelTemplateId}
+                onChange={(e) => setLabelTemplateId(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-[#071F49]"
+              >
+                <optgroup label="Modèles intégrés">
+                  {BUILT_IN_LABEL_TEMPLATES.map((tpl) => (
+                    <option key={tpl.id} value={tpl.id}>
+                      {tpl.name}
+                    </option>
+                  ))}
+                </optgroup>
+                {labelConfig.custom_templates.length > 0 && (
+                  <optgroup label="Vos modèles importés">
+                    {labelConfig.custom_templates.map((tpl) => (
+                      <option key={tpl.id} value={tpl.id}>
+                        {tpl.name} (importé)
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </select>
+            </div>
             <div>
               <label className="block text-[11px] font-bold text-slate-600 mb-1">Format d&apos;impression</label>
               <select
@@ -1702,11 +1832,14 @@ export const ProductsPage: React.FC = () => {
                 onChange={(e) => setLabelLayout(e.target.value as BarcodeLabelLayout)}
                 className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-[#071F49]"
               >
-                <option value="a4_3x8">Planche A4 — 24 étiquettes / page (3 × 8)</option>
-                <option value="thermal_58x40">Rouleau Thermique — 58 × 40 mm</option>
+                {LABEL_LAYOUT_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
-            <div className="flex flex-wrap items-center gap-3 pt-4 md:pt-5 text-xs font-semibold text-[#071F49]">
+            <div className="flex flex-wrap items-center gap-3 pt-1 md:pt-5 text-xs font-semibold text-[#071F49]">
               <label className="inline-flex items-center gap-1.5 cursor-pointer">
                 <input type="checkbox" checked={labelShowPrice} onChange={(e) => setLabelShowPrice(e.target.checked)} className="accent-[#0875F9]" />
                 Prix
@@ -1835,11 +1968,13 @@ export const ProductsPage: React.FC = () => {
                       companyName: activeTenant?.name || 'POS_TECH',
                       currency,
                       dateFormat: settings?.date_format,
-                      layout: 'a4_3x8',
+                      layout: labelLayout === 'thermal_58x40' ? 'a4_3x8' : labelLayout,
                       showPrice: labelShowPrice,
                       showSku: labelShowSku,
                       showExpiration: labelShowExp,
                       showCompanyName: labelShowCompany,
+                      labelConfig,
+                      templateId: labelTemplateId,
                       items,
                     });
                     showToast('PDF A4 exporté', `${count} étiquette(s) générée(s) en PDF.`, 'success');
@@ -1873,6 +2008,8 @@ export const ProductsPage: React.FC = () => {
                       showSku: labelShowSku,
                       showExpiration: labelShowExp,
                       showCompanyName: labelShowCompany,
+                      labelConfig,
+                      templateId: labelTemplateId,
                       items,
                     });
                     showToast('Impression lancée', `${count} étiquette(s) préparée(s).`, 'success');

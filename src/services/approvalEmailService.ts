@@ -333,7 +333,10 @@ async function sendViaServerApi(payload: {
   try {
     const res = await fetch('/api/emails/send', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'POS_TECH',
+      },
       body: JSON.stringify(payload),
     });
     if (!res.ok) {

@@ -128,8 +128,8 @@ export function formatPlanPriceDisplay(plan: SaasPlanConfig): {
 
   if (plan.monthly_price === null || plan.monthly_price === undefined || Number.isNaN(plan.monthly_price)) {
     return {
-      primary: 'Tarif configurable',
-      period: 'Administrable dans le portail SaaS',
+      primary: 'Sur devis',
+      period: null,
       durationSummary,
       dailyRateText: null,
       isConfigured: false,
@@ -137,8 +137,8 @@ export function formatPlanPriceDisplay(plan: SaasPlanConfig): {
   }
   if (plan.monthly_price === 0) {
     return {
-      primary: 'Gratuit / Essai',
-      period: plan.billing_period_label ? `par ${plan.billing_period_label}` : null,
+      primary: 'Offert',
+      period: plan.billing_period_label ? `/ ${plan.billing_period_label}` : null,
       durationSummary,
       dailyRateText: null,
       isConfigured: true,
@@ -149,13 +149,16 @@ export function formatPlanPriceDisplay(plan: SaasPlanConfig): {
     primary: formatCurrency(plan.monthly_price, plan.currency || 'HTG'),
     period: plan.billing_period_label ? `/ ${plan.billing_period_label}` : null,
     durationSummary,
-    dailyRateText: `soit ~${formatCurrency(perDay, plan.currency || 'HTG')} / jour`,
+    dailyRateText: `~${formatCurrency(perDay, plan.currency || 'HTG')} / jour`,
     isConfigured: true,
   };
 }
 
 export function formatPlanLimit(value: number | null | undefined, singular: string, plural: string): string {
-  if (value === null || value === undefined) return `${plural} configurables (illimités)`;
+  if (value === null || value === undefined) {
+    const cap = plural.charAt(0).toUpperCase() + plural.slice(1);
+    return `${cap} illimités`;
+  }
   if (value <= 1) return `${value} ${singular}`;
   return `${value.toLocaleString('fr-FR')} ${plural}`;
 }

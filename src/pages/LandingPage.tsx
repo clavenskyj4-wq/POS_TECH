@@ -7,7 +7,6 @@ import {
   Building2,
   Check,
   CheckCircle2,
-  Clock,
   Cloud,
   CreditCard,
   Database,
@@ -48,7 +47,6 @@ import { Modal } from '../components/common/Modal';
 import { AppRoutePath, navigateTo } from '../utils/router';
 import {
   buildDefaultSaasPlans,
-  formatPlanLimit,
   formatPlanPriceDisplay,
   syncPublicSaasPlansFromSupabase,
 } from '../utils/saasPlans';
@@ -1159,14 +1157,13 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
         {trialConfig.enabled && (
           <section className="py-10 bg-[#F4F7FC] border-t border-slate-200/70">
             <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
-              <div className="rounded-3xl bg-[#071B3B] text-white p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 shadow-lg border border-emerald-400/30">
-                <div className="space-y-2 max-w-2xl">
-                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md bg-[#10B981]/20 text-[#34D399] text-[11px] font-extrabold uppercase">
-                    <Sparkles className="w-3.5 h-3.5" />
-                    {trialConfig.trial_days} {lang === 'ht' ? 'jou gratis' : 'jours gratuits'} · {t.pricing.trialBannerTitle}
-                  </span>
-                  <h3 className="text-xl sm:text-2xl font-extrabold">{trialConfig.title}</h3>
-                  <p className="text-xs sm:text-sm text-blue-100/90 leading-relaxed">
+              <div className="rounded-3xl bg-[#071B3B] text-white p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6 shadow-md">
+                <div className="space-y-1.5 max-w-2xl">
+                  <p className="text-xs font-bold text-[#34D399]">
+                    {t.pricing.trialBannerTitle} · {trialConfig.trial_days} {lang === 'ht' ? 'jou gratis' : 'jours gratuits'}
+                  </p>
+                  <h3 className="text-xl sm:text-2xl font-extrabold tracking-tight">{trialConfig.title}</h3>
+                  <p className="text-sm text-blue-100/85 leading-relaxed">
                     {trialConfig.description}
                   </p>
                 </div>
@@ -1174,9 +1171,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
                   type="button"
                   onClick={() => navigateTo('/inscription?mode=trial')}
                   title={trialConfig.title}
-                  className="w-full md:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-sm font-extrabold whitespace-nowrap shrink-0 shadow-md shadow-[#10B981]/25 transition-colors"
+                  className="w-full md:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 rounded-xl bg-[#10B981] hover:bg-[#059669] text-white text-sm font-bold whitespace-nowrap shrink-0 shadow-sm transition-colors cursor-pointer"
                 >
-                  <Sparkles className="w-4 h-4 shrink-0" />
                   <span>
                     {t.pricing.trialBannerBtn} ({trialConfig.trial_days}j)
                   </span>
@@ -1190,14 +1186,14 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
         {/* SECTION J — TARIFS ET ABONNEMENTS (APPROBATION SUPER ADMIN) */}
         <section id="tarifs" className="py-20 bg-white border-y border-slate-200/70">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="max-w-3xl mx-auto text-center space-y-3">
-              <p className="text-xs font-extrabold uppercase tracking-[0.2em] text-[#0866E9]">
+            <div className="max-w-2xl mx-auto text-center space-y-3">
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-[#0866E9]">
                 {t.pricing.eyebrow}
               </p>
-              <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#071B3B] tracking-tight">
+              <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold text-[#071B3B] tracking-tight text-balance">
                 {t.pricing.title}
               </h2>
-              <p className="text-sm sm:text-base text-slate-600">
+              <p className="text-sm sm:text-base text-slate-600 leading-relaxed">
                 {t.pricing.subtitle}
               </p>
             </div>
@@ -1208,24 +1204,25 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
                 return (
                   <div
                     key={plan.id}
-                    className={`rounded-3xl p-7 flex flex-col justify-between transition-all ${
+                    onClick={() => navigateTo(`/inscription?plan=${plan.code}&mode=approval`)}
+                    className={`group cursor-pointer rounded-3xl p-7 flex flex-col justify-between transition-all duration-200 ${
                       plan.is_popular
-                        ? 'bg-[#071B3B] text-white border-2 border-[#0866E9] shadow-xl'
-                        : 'bg-[#F4F7FC] text-[#071B3B] border border-slate-200'
+                        ? 'bg-[#071B3B] text-white border border-[#0866E9] shadow-xl hover:shadow-2xl'
+                        : 'bg-[#F4F7FC] text-[#071B3B] border border-slate-200 hover:border-[#0866E9]/60 hover:bg-white hover:shadow-md'
                     }`}
                   >
                     <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <h3 className="text-xl font-extrabold">{plan.name}</h3>
+                      <div className="flex items-baseline justify-between gap-3">
+                        <h3 className="text-xl font-extrabold tracking-tight">{plan.name}</h3>
                         {plan.is_popular && (
-                          <span className="text-[11px] font-bold uppercase tracking-wider text-[#38BDF8]">
+                          <span className="text-xs font-bold text-[#38BDF8] whitespace-nowrap shrink-0">
                             {t.pricing.recommended}
                           </span>
                         )}
                       </div>
 
                       <p
-                        className={`mt-2 text-sm leading-relaxed ${
+                        className={`mt-2 text-sm leading-relaxed min-h-[44px] ${
                           plan.is_popular ? 'text-slate-300' : 'text-slate-600'
                         }`}
                       >
@@ -1238,12 +1235,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
                         }`}
                       >
                         <div className="flex items-baseline gap-2 flex-wrap">
-                          <span className="text-2xl sm:text-3xl font-extrabold tabular-nums">
+                          <span className="text-3xl font-extrabold tabular-nums tracking-tight">
                             {priceView.primary}
                           </span>
                           {priceView.period && (
                             <span
-                              className={`text-xs font-semibold ${
+                              className={`text-sm font-medium ${
                                 plan.is_popular ? 'text-blue-200/80' : 'text-slate-500'
                               }`}
                             >
@@ -1251,56 +1248,66 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
                             </span>
                           )}
                         </div>
-                        <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] font-semibold">
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md ${
-                              plan.is_popular
-                                ? 'bg-white/10 text-[#38BDF8]'
-                                : 'bg-blue-50 text-[#0866E9]'
-                            }`}
-                          >
-                            <Clock className="w-3 h-3" />
-                            {t.pricing.durationLabel} {priceView.durationSummary}
-                          </span>
-                          <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md ${
-                              plan.is_popular
-                                ? 'bg-amber-500/20 text-amber-300'
-                                : 'bg-amber-50 text-[#D97706]'
-                            }`}
-                          >
-                            <ShieldCheck className="w-3 h-3" />
-                            {t.pricing.approvalBadgeLabel}
-                          </span>
-                          {priceView.dailyRateText && (
-                            <span className={plan.is_popular ? 'text-blue-200/80' : 'text-slate-500'}>
-                              {priceView.dailyRateText}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="mt-5 space-y-2 text-xs font-semibold">
-                        <p className={plan.is_popular ? 'text-[#38BDF8]' : 'text-[#0866E9]'}>
-                          {t.pricing.limitsLabel}
-                        </p>
-                        <div
-                          className={`grid grid-cols-1 gap-1.5 ${
-                            plan.is_popular ? 'text-slate-200' : 'text-slate-700'
+                        <p
+                          className={`mt-1.5 text-xs tabular-nums ${
+                            plan.is_popular ? 'text-blue-200/80' : 'text-slate-500'
                           }`}
                         >
-                          <span>• {formatPlanLimit(plan.max_users, t.pricing.userWord[0], t.pricing.userWord[1])}</span>
-                          <span>• {formatPlanLimit(plan.max_products, t.pricing.productWord[0], t.pricing.productWord[1])}</span>
-                          <span>• {formatPlanLimit(plan.max_stores, t.pricing.storeWord[0], t.pricing.storeWord[1])}</span>
+                          {priceView.durationSummary}
+                          {priceView.dailyRateText && (
+                            <>
+                              <span aria-hidden="true"> · </span>
+                              {priceView.dailyRateText}
+                            </>
+                          )}
+                        </p>
+                      </div>
+
+                      <div
+                        className={`mt-5 grid grid-cols-1 gap-2 text-xs font-semibold pb-5 border-b ${
+                          plan.is_popular
+                            ? 'border-white/10 text-slate-100'
+                            : 'border-slate-200/70 text-[#071B3B]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={plan.is_popular ? 'text-blue-200/75 font-medium' : 'text-slate-500 font-medium'}>
+                            {t.pricing.userWord[1].charAt(0).toUpperCase() + t.pricing.userWord[1].slice(1)}
+                          </span>
+                          <span className="tabular-nums font-bold">
+                            {plan.max_users === null || plan.max_users === undefined
+                              ? lang === 'ht' ? 'San limit' : 'Illimités'
+                              : plan.max_users.toLocaleString('fr-FR')}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={plan.is_popular ? 'text-blue-200/75 font-medium' : 'text-slate-500 font-medium'}>
+                            {t.pricing.productWord[1].charAt(0).toUpperCase() + t.pricing.productWord[1].slice(1)}
+                          </span>
+                          <span className="tabular-nums font-bold">
+                            {plan.max_products === null || plan.max_products === undefined
+                              ? lang === 'ht' ? 'San limit' : 'Illimités'
+                              : plan.max_products.toLocaleString('fr-FR')}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={plan.is_popular ? 'text-blue-200/75 font-medium' : 'text-slate-500 font-medium'}>
+                            {t.pricing.storeWord[1].charAt(0).toUpperCase() + t.pricing.storeWord[1].slice(1)}
+                          </span>
+                          <span className="tabular-nums font-bold">
+                            {plan.max_stores === null || plan.max_stores === undefined
+                              ? lang === 'ht' ? 'San limit' : 'Illimités'
+                              : plan.max_stores.toLocaleString('fr-FR')}
+                          </span>
                         </div>
                       </div>
 
-                      <ul className="mt-6 space-y-2.5 text-sm">
+                      <ul className="mt-5 space-y-2.5 text-sm">
                         {plan.features.map((feat) => (
                           <li key={feat} className="flex items-start gap-2.5">
-                            <CheckCircle2
+                            <Check
                               className={`w-4 h-4 shrink-0 mt-0.5 ${
-                                plan.is_popular ? 'text-[#10B981]' : 'text-[#0866E9]'
+                                plan.is_popular ? 'text-[#34D399]' : 'text-[#0866E9]'
                               }`}
                             />
                             <span className={plan.is_popular ? 'text-slate-100' : 'text-slate-700'}>
@@ -1311,27 +1318,35 @@ export const LandingPage: React.FC<LandingPageProps> = ({ currentPath }) => {
                       </ul>
                     </div>
 
-                    <div className="mt-8">
+                    <div className="mt-8 space-y-2">
                       <button
                         type="button"
-                        onClick={() => navigateTo(`/inscription?plan=${plan.code}&mode=approval`)}
-                        title={`${t.pricing.subscribeLabel} · ${plan.name}`}
-                        className={`w-full py-3.5 px-5 rounded-xl text-sm font-extrabold flex items-center justify-center gap-2 transition-colors ${
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigateTo(`/inscription?plan=${plan.code}&mode=approval`);
+                        }}
+                        title={`${t.pricing.subscribeLabel} ${plan.name}`}
+                        className={`w-full py-3 px-5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer ${
                           plan.is_popular
                             ? 'bg-[#0866E9] hover:bg-[#0B73FF] text-white'
-                            : 'bg-[#071B3B] hover:bg-[#0D2B5C] text-white'
+                            : 'bg-[#071B3B] group-hover:bg-[#0866E9] text-white'
                         }`}
                       >
                         <span>
-                          {t.pricing.subscribeLabel} · {plan.name}
+                          {t.pricing.subscribeLabel} {plan.name}
                         </span>
-                        <ArrowRight className="w-4 h-4 shrink-0" />
+                        <ArrowRight className="w-4 h-4 shrink-0 transition-transform group-hover:translate-x-0.5" />
                       </button>
                     </div>
                   </div>
                 );
               })}
             </div>
+
+            <p className="mt-8 text-center text-xs text-slate-500 flex items-center justify-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-[#0866E9] shrink-0" />
+              <span>{t.pricing.approvalBadgeLabel}</span>
+            </p>
           </div>
         </section>
 

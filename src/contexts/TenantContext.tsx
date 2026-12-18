@@ -24,6 +24,10 @@ import {
   getMonotonicEffectiveNowMs,
   type EvaluatedTrialStatus,
 } from '../utils/trialSecurity';
+import {
+  dispatchLocalDeduplicatedTrialAlert,
+  requestServerTrialFingerprints,
+} from '../services/trialSecurityService';
 import { generateSmartTenantAlerts } from '../services/smartAlertService';
 import { dispatchApprovalRequestNotificationAndEmail } from '../services/approvalEmailService';
 import { isPlatformSuperAdminEmail } from '../utils/superAdminAuth';
@@ -54,6 +58,13 @@ interface TenantContextValue {
     tax_rate: number;
     ownerUserId: string;
     ownerName?: string;
+    address?: string;
+    taxId?: string;
+    registrationNumber?: string;
+    phoneVerified?: boolean;
+    emailVerified?: boolean;
+    idempotencyKey?: string;
+    turnstileToken?: string;
     plan?: PublicPlanCode | 'trial';
     requireApproval?: boolean;
     approvalNote?: string;
@@ -238,12 +249,22 @@ export const TenantProvider: React.FC<{
     ? {
         isTrial: false,
         isPendingApproval: false,
+        isPendingVerification: false,
+        isUnderReview: false,
+        isRejected: false,
+        isConvertedToPaid: true,
         isExpired: false,
         isSuspended: false,
         trialDays: trialDaysConfigured,
         daysRemaining: 3650,
         hoursRemaining: 3650 * 24,
+        secondsRemaining: 3650 * 86_400,
+        initialDurationSeconds: 3650 * 86_400,
+        consumedPercent: 0,
+        startsAtIso: null,
         trialEndsAtIso: null,
+        planName: 'Édition Bureau',
+        eligibilityStatus: 'approved',
         clockTamperDetected: false,
       }
     : evaluateTrialStatus(
@@ -261,17 +282,25 @@ export const TenantProvider: React.FC<{
     const { data: sess } = await supabase.auth.getSession();
     if (!sess.session?.user) return;
 
-    const { data, error } = await supabase.rpc('get_tenant_trial_status', {
+    let rpcResult = await supabase.rpc('sync_and_expire_tenant_trial', {
       p_tenant_id: resolvedTenantId,
     });
-    if (error || !data) return;
+    if (rpcResult.error && rpcResult.error.message.includes('sync_and_expire_tenant_trial')) {
+      rpcResult = await supabase.rpc('get_tenant_trial_status', {
+        p_tenant_id: resolvedTenantId,
+      });
+    }
+    if (rpcResult.error || !rpcResult.data) return;
 
-    const payload = data as {
+    const payload = rpcResult.data as {
       server_now?: string;
       status?: Subscription['status'];
       tenant_status?: Tenant['status'];
+      starts_at?: string;
       trial_ends_at?: string;
       expires_at?: string;
+      initial_duration_seconds?: number;
+      seconds_remaining?: number;
       is_expired?: boolean;
     };
 
@@ -286,15 +315,30 @@ export const TenantProvider: React.FC<{
     if (localSub && (payload.trial_ends_at || payload.status)) {
       await db.subscriptions.update(localSub.id, {
         status: payload.status || localSub.status,
-        trial_ends_at: payload.trial_ends_at || localSub.trial_ends_at,
+        starts_at: payload.starts_at || localSub.starts_at,
+        trial_ends_at: payload.trial_ends_at ?? localSub.trial_ends_at,
         expires_at: payload.expires_at || localSub.expires_at,
+        initial_trial_seconds:
+          payload.initial_duration_seconds ?? localSub.initial_trial_seconds,
       });
     }
     const localTenant = await db.tenants.get(resolvedTenantId);
     if (localTenant && payload.tenant_status && payload.tenant_status !== localTenant.status) {
       await db.tenants.update(resolvedTenantId, { status: payload.tenant_status });
     }
-  }, [resolvedTenantId, isOnline]);
+    if (
+      payload.status === 'trialing' ||
+      payload.status === 'trial_expired' ||
+      payload.tenant_status === 'trial' ||
+      payload.tenant_status === 'trial_expired'
+    ) {
+      dispatchLocalDeduplicatedTrialAlert(
+        resolvedTenantId,
+        Number(payload.seconds_remaining ?? 0),
+        Boolean(payload.is_expired)
+      ).catch(() => {});
+    }
+  }, [desktopMode, resolvedTenantId, isOnline]);
 
   useEffect(() => {
     refreshTrialStatus();
@@ -391,6 +435,13 @@ export const TenantProvider: React.FC<{
       tax_rate: number;
       ownerUserId: string;
       ownerName?: string;
+      address?: string;
+      taxId?: string;
+      registrationNumber?: string;
+      phoneVerified?: boolean;
+      emailVerified?: boolean;
+      idempotencyKey?: string;
+      turnstileToken?: string;
       plan?: PublicPlanCode | 'trial';
       requireApproval?: boolean;
       approvalNote?: string;
@@ -430,34 +481,91 @@ export const TenantProvider: React.FC<{
       if (supabase && isOnline) {
         const { data: sess } = await supabase.auth.getSession();
         if (sess.session?.user) {
-          let rpcRes = await supabase.rpc('bootstrap_tenant_for_user', {
-            p_name: input.name,
-            p_business_type: input.business_type,
-            p_email: cleanEmail,
-            p_phone: input.phone,
-            p_city: input.city,
-            p_currency: input.currency,
-            p_currency_symbol: symbols[input.currency] || input.currency,
-            p_tax_rate: input.tax_rate,
-            p_plan: rpcPlanArg,
-          });
-          if (rpcRes.error && rpcRes.error.message.includes('p_plan')) {
-            rpcRes = await supabase.rpc('bootstrap_tenant_for_user', {
+          let createdId: string | null = null;
+
+          if (isIndependentTrial) {
+            const fps = await requestServerTrialFingerprints({
+              email: cleanEmail,
+              phone: input.phone,
+              taxId: input.taxId,
+              registrationNumber: input.registrationNumber,
+              name: input.name,
+              city: input.city,
+              turnstileToken: input.turnstileToken,
+            });
+            if (fps.serverNow) {
+              const sMs = Date.parse(fps.serverNow);
+              if (Number.isFinite(sMs)) setServerClockOffsetMs(sMs - Date.now());
+            }
+
+            const evalRes = await supabase.rpc('evaluate_and_activate_trial', {
+              p_idempotency_key: input.idempotencyKey || generateUuid(),
               p_name: input.name,
               p_business_type: input.business_type,
-              p_email: input.email,
+              p_email: cleanEmail,
+              p_phone: input.phone || null,
+              p_city: input.city,
+              p_address: input.address || null,
+              p_currency: input.currency,
+              p_currency_symbol: symbols[input.currency] || input.currency,
+              p_tax_rate: input.tax_rate,
+              p_tax_id: input.taxId || null,
+              p_registration_number: input.registrationNumber || null,
+              p_email_hash: fps.emailHash,
+              p_phone_hash: fps.phoneHash,
+              p_tax_id_hash: fps.taxIdHash,
+              p_reg_number_hash: fps.regNumberHash,
+              p_ip_hash: fps.ipHash,
+              p_device_hash: fps.deviceHash,
+              p_name_city_hash: fps.nameCityHash,
+              p_phone_verified: Boolean(input.phoneVerified || fps.phoneVerified),
+              p_email_verified: Boolean(input.emailVerified ?? sess.session.user.email_confirmed_at),
+              p_captcha_passed: fps.captchaPassed,
+            });
+
+            if (!evalRes.error && evalRes.data && (evalRes.data as { tenant_id?: string }).tenant_id) {
+              createdId = String((evalRes.data as { tenant_id: string }).tenant_id);
+            } else if (
+              evalRes.error &&
+              !evalRes.error.message.includes('evaluate_and_activate_trial')
+            ) {
+              throw new Error(evalRes.error.message);
+            }
+          }
+
+          if (!createdId) {
+            let rpcRes = await supabase.rpc('bootstrap_tenant_for_user', {
+              p_name: input.name,
+              p_business_type: input.business_type,
+              p_email: cleanEmail,
               p_phone: input.phone,
               p_city: input.city,
               p_currency: input.currency,
               p_currency_symbol: symbols[input.currency] || input.currency,
               p_tax_rate: input.tax_rate,
+              p_plan: rpcPlanArg,
             });
+            if (rpcRes.error && rpcRes.error.message.includes('p_plan')) {
+              rpcRes = await supabase.rpc('bootstrap_tenant_for_user', {
+                p_name: input.name,
+                p_business_type: input.business_type,
+                p_email: input.email,
+                p_phone: input.phone,
+                p_city: input.city,
+                p_currency: input.currency,
+                p_currency_symbol: symbols[input.currency] || input.currency,
+                p_tax_rate: input.tax_rate,
+              });
+            }
+            if (rpcRes.error) {
+              throw new Error(rpcRes.error.message);
+            }
+            if (rpcRes.data) {
+              createdId = String(rpcRes.data);
+            }
           }
-          if (rpcRes.error) {
-            throw new Error(rpcRes.error.message);
-          }
-          if (rpcRes.data) {
-            const createdId = String(rpcRes.data);
+
+          if (createdId) {
             if (needsApproval) {
               const nowIso = new Date().toISOString();
               await supabase

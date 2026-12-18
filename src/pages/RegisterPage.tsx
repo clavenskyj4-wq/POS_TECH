@@ -4,13 +4,11 @@ import {
   ArrowRight,
   Building2,
   CheckCircle2,
-  Clock,
   Database,
   Lock,
   Mail,
   MapPin,
   ShieldCheck,
-  Sparkles,
   User,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -31,10 +29,11 @@ import { RequiredMark, validateFormRequiredFields } from '../utils/formValidatio
 import { isValidEmail } from '../utils/validators';
 import {
   buildDefaultSaasPlans,
-  formatPlanLimit,
   formatPlanPriceDisplay,
   syncPublicSaasPlansFromSupabase,
 } from '../utils/saasPlans';
+import { sendTrialOtpCode, verifyTrialOtpCode } from '../services/trialSecurityService';
+import { generateUuid } from '../utils/formatters';
 import type { PublicPlanCode } from '../types/database';
 
 const POS_TECH_LOGO_SRC = '/assets/aistudio/Cloud_Commerce_POS_Logo_77aa3c95.png';
@@ -76,8 +75,21 @@ export const RegisterPage: React.FC = () => {
   const [businessType, setBusinessType] = useState(BUSINESS_TYPES[0]);
   const [phone, setPhone] = useState('+509 ');
   const [city, setCity] = useState('Port-au-Prince');
+  const [address, setAddress] = useState('');
+  const [taxId, setTaxId] = useState('');
+  const [registrationNumber, setRegistrationNumber] = useState('');
   const [currency, setCurrency] = useState(DEFAULT_CURRENCY);
   const [taxRate, setTaxRate] = useState('10');
+
+  // Idempotency key generated once per form mount to prevent duplicate concurrent submissions
+  const [idempotencyKey] = useState<string>(() => generateUuid());
+
+  // Phone OTP verification state (independent trial anti-abuse)
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [phoneVerified, setPhoneVerified] = useState(false);
+  const [otpMessage, setOtpMessage] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -186,6 +198,11 @@ export const RegisterPage: React.FC = () => {
         email: resolvedEmail,
         phone: resolvedPhone,
         city: city.trim() || 'Port-au-Prince',
+        address: address.trim() || undefined,
+        taxId: taxId.trim() || undefined,
+        registrationNumber: registrationNumber.trim() || undefined,
+        phoneVerified,
+        idempotencyKey,
         currency,
         tax_rate: Math.max(0, Math.min(50, parseFloat(taxRate) || 0)),
         plan: useIndependentTrial ? ('trial' as const) : selectedPlan,
@@ -287,8 +304,6 @@ export const RegisterPage: React.FC = () => {
     }
   };
 
-  const priceView = activePlan ? formatPlanPriceDisplay(activePlan) : null;
-
   return (
     <div className="min-h-screen bg-[#F4F7FC] text-[#071B3B] flex flex-col">
       {/* Top Bar */}
@@ -353,143 +368,171 @@ export const RegisterPage: React.FC = () => {
             {/* Left Column: Independent Free Trial OR Super-Admin-Approved Tarifs */}
             <aside className="lg:col-span-5 space-y-5">
               {useIndependentTrial ? (
-                <div className="bg-[#071B3B] text-white rounded-3xl p-7 space-y-5 shadow-lg border border-emerald-400/25">
+                <div className="bg-[#071B3B] text-white rounded-3xl p-7 space-y-5 shadow-lg">
                   <div>
-                    <p className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.2em] text-[#34D399]">
-                      <Sparkles className="w-3.5 h-3.5" />
-                      Essai gratuit indépendant ({trialConfig.trial_days} jours)
+                    <p className="text-xs font-bold text-[#34D399]">
+                      Essai gratuit indépendant · {trialConfig.trial_days} jours
                     </p>
-                    <h1 className="text-2xl font-extrabold mt-2">{trialConfig.title}</h1>
+                    <h1 className="text-2xl font-extrabold mt-2 tracking-tight">{trialConfig.title}</h1>
                     <p className="text-sm text-slate-300 mt-2 leading-relaxed">
                       {trialConfig.description}
                     </p>
                   </div>
 
-                  <div className="rounded-2xl bg-white/8 border border-white/15 p-4 space-y-2.5">
+                  <div className="rounded-2xl bg-white/8 border border-white/15 p-4 space-y-3">
                     <div className="flex items-baseline justify-between gap-2">
                       <span className="text-base font-extrabold text-[#34D399]">Accès immédiat</span>
                       <span className="text-sm font-extrabold text-white tabular-nums">
                         {trialConfig.trial_days} jours gratuits
                       </span>
                     </div>
-                    <p className="text-xs text-slate-300">
-                      Ce mode est indépendant des tarifs Starter, Business et Premium.
-                    </p>
-                    <div className="pt-2 border-t border-white/10 space-y-1 text-xs text-blue-100">
-                      <div className="flex items-center gap-2">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-                        <span>{formatPlanLimit(trialConfig.max_users, 'utilisateur', 'utilisateurs')}</span>
+                    <div className="pt-2.5 border-t border-white/10 space-y-1.5 text-xs text-blue-100">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-blue-200/75">Utilisateurs</span>
+                        <span className="font-bold tabular-nums">
+                          {trialConfig.max_users ?? 'Illimités'}
+                        </span>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-                        <span>{formatPlanLimit(trialConfig.max_products, 'produit', 'produits')}</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-blue-200/75">Produits</span>
+                        <span className="font-bold tabular-nums">
+                          {trialConfig.max_products ? trialConfig.max_products.toLocaleString('fr-FR') : 'Illimités'}
+                        </span>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-                        <span>{formatPlanLimit(trialConfig.max_stores, 'point de vente', 'points de vente')}</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-blue-200/75">Points de vente</span>
+                        <span className="font-bold tabular-nums">
+                          {trialConfig.max_stores ?? 'Illimités'}
+                        </span>
                       </div>
                     </div>
                   </div>
 
                   <div className="pt-2 border-t border-white/15 space-y-3">
                     <div className="flex items-start gap-2.5 text-xs text-blue-100/85">
-                      <ShieldCheck className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                      <ShieldCheck className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
                       <span>
-                        Vos données vous appartiennent. Authentification réelle via Supabase Auth et isolation multi-tenant complète.
+                        Espace isolé et indépendant des tarifs Starter, Business et Premium.
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => setActivationMode('approval')}
-                      className="w-full py-2.5 px-3 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-xs font-bold text-blue-100 transition-colors"
+                      className="w-full py-2.5 px-3 rounded-xl bg-white/8 hover:bg-white/15 border border-white/15 text-xs font-bold text-white transition-colors whitespace-nowrap cursor-pointer"
                     >
-                      Ou choisir un tarif (approbation Super Admin) →
+                      Choisir plutôt un tarif →
                     </button>
                   </div>
                 </div>
               ) : (
                 <div className="bg-[#071B3B] text-white rounded-3xl p-7 space-y-5 shadow-lg">
                   <div>
-                    <p className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-[0.2em] text-[#38BDF8]">
-                      <Clock className="w-3.5 h-3.5" />
-                      Tarifs · Approbation Super Admin requise
+                    <p className="text-xs font-bold text-[#38BDF8]">
+                      Formules tarifaires · Validation Super Admin
                     </p>
-                    <h1 className="text-2xl font-extrabold mt-2">
-                      Créez votre entreprise sur la formule {activePlan?.name || selectedPlan}
+                    <h1 className="text-2xl font-extrabold mt-2 tracking-tight">
+                      Choisissez votre formule
                     </h1>
-                    <p className="text-sm text-slate-300 mt-2 leading-relaxed">
-                      Les tarifs sont indépendants de l&apos;essai gratuit. Votre espace vierge est créé puis transmis au Super Admin pour validation et activation.
+                    <p className="text-sm text-slate-300 mt-1.5 leading-relaxed">
+                      Sélectionnez l&apos;offre adaptée à votre commerce. Votre demande sera validée avant activation.
                     </p>
                   </div>
 
-                  {/* Plan Picker */}
-                  <div className="space-y-2">
-                    <label className="block text-xs font-bold uppercase tracking-wider text-blue-200">
-                      Formule tarifaire sélectionnée
-                    </label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {plans.map((p) => (
+                  {/* Spacious Vertical Radio-Style Tariff Picker */}
+                  <div className="space-y-2.5" role="radiogroup" aria-label="Choisir une formule tarifaire">
+                    {plans.map((p) => {
+                      const pv = formatPlanPriceDisplay(p);
+                      const isActive = selectedPlan === p.code;
+                      const usersShort = p.max_users ? `${p.max_users} util.` : 'Util. illimités';
+                      const prodsShort = p.max_products
+                        ? `${p.max_products.toLocaleString('fr-FR')} prod.`
+                        : 'Prod. illimités';
+                      const storesShort = p.max_stores ? `${p.max_stores} PDV` : 'PDV illimités';
+
+                      return (
                         <button
                           key={p.code}
                           type="button"
+                          role="radio"
+                          aria-checked={isActive}
                           onClick={() => setSelectedPlan(p.code)}
-                          title={`Sélectionner la formule ${p.name}`}
-                          className={`py-2.5 px-2 rounded-xl text-xs font-extrabold border transition-colors ${
-                            selectedPlan === p.code
-                              ? 'bg-[#0866E9] border-[#38BDF8] text-white'
-                              : 'bg-white/5 border-white/15 text-blue-100 hover:bg-white/10'
+                          className={`w-full text-left rounded-2xl p-4 border transition-all duration-150 cursor-pointer flex items-center justify-between gap-3 ${
+                            isActive
+                              ? 'bg-[#0866E9] border-[#38BDF8] text-white shadow-md'
+                              : 'bg-white/6 border-white/12 text-blue-100 hover:bg-white/12 hover:border-white/25'
                           }`}
                         >
-                          <span className="block">{p.name}</span>
-                          <span className="block text-[10px] font-semibold opacity-85 mt-0.5">
-                            Approbation
-                          </span>
+                          <div className="flex items-start gap-3 min-w-0">
+                            <span
+                              className={`w-5 h-5 rounded-full flex items-center justify-center shrink-0 mt-0.5 border ${
+                                isActive
+                                  ? 'bg-white border-white text-[#0866E9]'
+                                  : 'border-white/35 bg-transparent'
+                              }`}
+                            >
+                              {isActive && <CheckCircle2 className="w-4 h-4" />}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-extrabold text-white">{p.name}</span>
+                                {p.is_popular && (
+                                  <span
+                                    className={`text-[11px] font-semibold ${
+                                      isActive ? 'text-blue-100' : 'text-[#38BDF8]'
+                                    }`}
+                                  >
+                                    · Recommandé
+                                  </span>
+                                )}
+                              </div>
+                              <p
+                                className={`text-xs mt-0.5 tabular-nums truncate ${
+                                  isActive ? 'text-blue-100' : 'text-slate-300/80'
+                                }`}
+                              >
+                                {usersShort} · {prodsShort} · {storesShort}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="text-right shrink-0">
+                            <span className="block text-sm font-extrabold text-white tabular-nums">
+                              {pv.primary}
+                            </span>
+                            <span
+                              className={`block text-[11px] ${
+                                isActive ? 'text-blue-100' : 'text-slate-300/80'
+                              }`}
+                            >
+                              {pv.period && pv.isConfigured ? pv.period : pv.durationSummary}
+                            </span>
+                          </div>
                         </button>
-                      ))}
-                    </div>
+                      );
+                    })}
                   </div>
 
-                  {activePlan && priceView && (
-                    <div className="rounded-2xl bg-white/8 border border-white/15 p-4 space-y-2.5">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <span className="text-base font-extrabold">{activePlan.name}</span>
-                        <span className="text-sm font-extrabold text-[#38BDF8] tabular-nums">
-                          {priceView.primary}
-                          {priceView.period && priceView.isConfigured ? ` ${priceView.period}` : ''}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-300">{activePlan.description}</p>
-                      <div className="pt-2 border-t border-white/10 space-y-1 text-xs text-blue-100">
-                        <div className="flex items-center gap-2">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-                          <span>{formatPlanLimit(activePlan.max_users, 'utilisateur', 'utilisateurs')}</span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-                          <span>{formatPlanLimit(activePlan.max_products, 'produit', 'produits')}</span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
-                          <span>{formatPlanLimit(activePlan.max_stores, 'point de vente', 'points de vente')}</span>
-                        </div>
-                      </div>
+                  {activePlan && (
+                    <div className="rounded-2xl bg-white/6 border border-white/10 p-4 text-xs text-blue-100 space-y-1.5">
+                      <p className="font-bold text-white">{activePlan.name} inclut :</p>
+                      <p className="text-slate-300 leading-relaxed">{activePlan.description}</p>
                     </div>
                   )}
 
                   <div className="pt-2 border-t border-white/15 space-y-3">
                     <div className="flex items-start gap-2.5 text-xs text-blue-100/85">
-                      <ShieldCheck className="w-4 h-4 text-[#10B981] shrink-0 mt-0.5" />
+                      <ShieldCheck className="w-4 h-4 text-[#34D399] shrink-0 mt-0.5" />
                       <span>
-                        Vos données vous appartiennent. Authentification réelle via Supabase Auth et validation par le Super Admin.
+                        Activation après validation par le Super Admin. Vos données restent strictement isolées.
                       </span>
                     </div>
                     {trialConfig.enabled && (
                       <button
                         type="button"
                         onClick={() => setActivationMode('trial')}
-                        className="w-full py-2.5 px-3 rounded-xl bg-[#10B981]/20 hover:bg-[#10B981]/30 border border-[#34D399]/30 text-xs font-bold text-[#34D399] transition-colors"
+                        className="w-full py-2.5 px-3 rounded-xl bg-[#10B981]/18 hover:bg-[#10B981]/28 border border-[#34D399]/30 text-xs font-bold text-[#34D399] transition-colors whitespace-nowrap cursor-pointer"
                       >
-                        Ou démarrer l&apos;essai gratuit indépendant ({trialConfig.trial_days}j) →
+                        Tester d&apos;abord gratuitement ({trialConfig.trial_days}j) →
                       </button>
                     )}
                   </div>
@@ -742,11 +785,93 @@ export const RegisterPage: React.FC = () => {
                       </select>
                     </div>
 
-                    <div>
+                    <div className="sm:col-span-2 space-y-2">
                       <label className="block text-xs font-semibold text-slate-600 mb-1">
-                        Téléphone de l&apos;entreprise
+                        Téléphone de l&apos;entreprise {useIndependentTrial && <span className="text-slate-400 font-normal">(vérification OTP recommandée)</span>}
                       </label>
-                      <PhoneInput value={phone} onChange={setPhone} />
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <div className="flex-1">
+                          <PhoneInput
+                            value={phone}
+                            onChange={(val) => {
+                              setPhone(val);
+                              setPhoneVerified(false);
+                              setOtpSent(false);
+                              setOtpMessage(null);
+                            }}
+                          />
+                        </div>
+                        {useIndependentTrial && !phoneVerified && (
+                          <button
+                            type="button"
+                            disabled={otpBusy || phone.replace(/\D/g, '').length < 7}
+                            onClick={async () => {
+                              setOtpBusy(true);
+                              setOtpMessage(null);
+                              const res = await sendTrialOtpCode({
+                                phone: sanitizePhoneForStorage(phone) || phone,
+                                email: email.trim(),
+                              });
+                              setOtpBusy(false);
+                              if (!res.ok) {
+                                setOtpMessage({ ok: false, text: res.error || 'Envoi impossible.' });
+                                return;
+                              }
+                              setOtpSent(true);
+                              setOtpMessage({ ok: true, text: res.message || 'Code envoyé.' });
+                            }}
+                            className="px-4 py-2.5 rounded-xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-[#071B3B] whitespace-nowrap disabled:opacity-50"
+                          >
+                            {otpBusy ? 'Envoi...' : otpSent ? 'Renvoyer le code' : 'Vérifier par OTP'}
+                          </button>
+                        )}
+                        {useIndependentTrial && phoneVerified && (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-emerald-700 whitespace-nowrap">
+                            <CheckCircle2 className="w-4 h-4" />
+                            Numéro vérifié
+                          </span>
+                        )}
+                      </div>
+                      {useIndependentTrial && otpSent && !phoneVerified && (
+                        <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={6}
+                            placeholder="Code à 6 chiffres"
+                            value={otpCode}
+                            onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                            className="sm:w-48 rounded-xl border border-slate-300 px-3 py-2 text-sm font-mono tracking-widest tabular-nums focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                          />
+                          <button
+                            type="button"
+                            disabled={otpBusy || otpCode.length !== 6}
+                            onClick={async () => {
+                              setOtpBusy(true);
+                              setOtpMessage(null);
+                              const res = await verifyTrialOtpCode({
+                                phone: sanitizePhoneForStorage(phone) || phone,
+                                code: otpCode,
+                              });
+                              setOtpBusy(false);
+                              if (!res.ok) {
+                                setOtpMessage({ ok: false, text: res.error || 'Code incorrect.' });
+                                return;
+                              }
+                              setPhoneVerified(true);
+                              setOtpMessage({ ok: true, text: 'Téléphone vérifié avec succès.' });
+                            }}
+                            className="px-4 py-2 rounded-xl bg-[#071B3B] hover:bg-[#0B2A63] text-white text-xs font-semibold whitespace-nowrap disabled:opacity-50"
+                          >
+                            Confirmer le code
+                          </button>
+                        </div>
+                      )}
+                      {otpMessage && (
+                        <p className={`text-xs ${otpMessage.ok ? 'text-emerald-700' : 'text-red-600'}`}>
+                          {otpMessage.text}
+                        </p>
+                      )}
                     </div>
 
                     <div>
@@ -764,6 +889,50 @@ export const RegisterPage: React.FC = () => {
                         />
                       </div>
                     </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 mb-1">
+                        Adresse / Localisation
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ex : Delmas 33, Rue Jean-Jacques"
+                        value={address}
+                        onChange={(e) => setAddress(e.target.value)}
+                        className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                      />
+                    </div>
+
+                    {useIndependentTrial && (
+                      <>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 mb-1">
+                            Identifiant fiscal / NIF <span className="text-slate-400 font-normal">(si disponible)</span>
+                          </label>
+                          <input
+                            type="text"
+                            autoComplete="off"
+                            placeholder="Ex : 001-234-567-8"
+                            value={taxId}
+                            onChange={(e) => setTaxId(e.target.value)}
+                            className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 mb-1">
+                            N° d&apos;enregistrement / Patente <span className="text-slate-400 font-normal">(optionnel)</span>
+                          </label>
+                          <input
+                            type="text"
+                            autoComplete="off"
+                            placeholder="Ex : PAT-2026-0045"
+                            value={registrationNumber}
+                            onChange={(e) => setRegistrationNumber(e.target.value)}
+                            className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-[#0866E9]"
+                          />
+                        </div>
+                      </>
+                    )}
 
                     <div>
                       <label className="block text-xs font-semibold text-slate-600 mb-1">
@@ -809,21 +978,20 @@ export const RegisterPage: React.FC = () => {
                   type="submit"
                   disabled={submitting || isLoading}
                   title="Créer votre compte administrateur et initialiser votre espace entreprise"
-                  className={`w-full flex items-center justify-center gap-2 rounded-xl disabled:opacity-60 text-white py-3.5 text-sm font-extrabold shadow-md transition-colors ${
+                  className={`w-full flex items-center justify-center gap-2 rounded-xl disabled:opacity-60 text-white py-3.5 px-5 text-sm font-bold shadow-sm transition-colors whitespace-nowrap cursor-pointer ${
                     useIndependentTrial
-                      ? 'bg-[#10B981] hover:bg-[#059669] shadow-[#10B981]/25'
-                      : 'bg-[#0866E9] hover:bg-[#0754C4] shadow-[#0866E9]/25'
+                      ? 'bg-[#10B981] hover:bg-[#059669]'
+                      : 'bg-[#0866E9] hover:bg-[#0754C4]'
                   }`}
                 >
-                  {useIndependentTrial && <Sparkles className="w-4 h-4" />}
                   <span>
                     {submitting
-                      ? "Création de votre espace sur Supabase..."
+                      ? 'Création en cours...'
                       : useIndependentTrial
-                        ? `Démarrer mon essai gratuit (${trialConfig.trial_days} jours)`
-                        : `Créer mon entreprise & demander l'approbation (${activePlan?.name || selectedPlan})`}
+                        ? `Démarrer l'essai gratuit (${trialConfig.trial_days}j)`
+                        : `Envoyer la demande · ${activePlan?.name || selectedPlan}`}
                   </span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 shrink-0" />
                 </button>
               </form>
             </section>

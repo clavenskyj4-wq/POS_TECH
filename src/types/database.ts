@@ -1,4 +1,25 @@
-export type TenantStatus = 'active' | 'pending_approval' | 'suspended' | 'trial' | 'cancelled';
+export type TenantStatus =
+  | 'active'
+  | 'pending_approval'
+  | 'pending_verification'
+  | 'under_review'
+  | 'rejected'
+  | 'suspended'
+  | 'trial'
+  | 'trial_expired'
+  | 'cancelled';
+export type TrialEligibilityStatus =
+  | 'eligible'
+  | 'pending_verification'
+  | 'under_review'
+  | 'approved'
+  | 'rejected'
+  | 'trial_active'
+  | 'trial_expired'
+  | 'converted_to_paid'
+  | 'suspended';
+export type TrialRiskLevel = 'low' | 'medium' | 'high';
+export type TrialThresholdKey = '7d' | '3d' | '24h' | '6h' | '1h' | 'expired';
 export type SubscriptionPlan = 'starter' | 'business' | 'pro' | 'premium' | 'enterprise';
 export type PublicPlanCode = 'starter' | 'business' | 'premium';
 
@@ -51,6 +72,7 @@ export type PermissionCode =
   | 'audit.view'
   | 'promotions.manage'
   | 'hr.manage'
+  | 'trial.override'
   | 'saas.admin';
 
 export type PaymentMethod = 'cash' | 'card' | 'mobile_money' | 'credit' | 'store_credit' | 'mixed';
@@ -86,10 +108,15 @@ export interface Tenant {
   license_key: string;
   owner_user_id?: string;
   owner_name?: string;
-  requested_plan?: SubscriptionPlan;
+  requested_plan?: SubscriptionPlan | 'trial';
   approval_note?: string;
   approved_at?: string;
   approved_by?: string;
+  tax_id?: string;
+  registration_number?: string;
+  phone_verified_at?: string;
+  email_verified_at?: string;
+  deleted_at?: string;
   created_at: string;
   updated_at: string;
 }
@@ -157,6 +184,7 @@ export interface TenantSettings {
   exchange_rates?: Record<string, number>;
   pos_pin_lock_enabled?: boolean;
   mobile_money_fees?: MobileMoneyFeeConfig;
+  product_label_config?: import('../utils/labelTemplates').ProductLabelConfig;
   updated_at: string;
 }
 
@@ -164,13 +192,25 @@ export interface Subscription {
   id: string;
   tenant_id: string;
   plan: SubscriptionPlan;
-  status: 'active' | 'pending_approval' | 'past_due' | 'trialing' | 'suspended' | 'cancelled';
+  status:
+    | 'active'
+    | 'pending_approval'
+    | 'pending_verification'
+    | 'under_review'
+    | 'past_due'
+    | 'trialing'
+    | 'trial_expired'
+    | 'converted_to_paid'
+    | 'rejected'
+    | 'suspended'
+    | 'cancelled';
   monthly_price: number;
   max_users: number;
   max_products: number;
   max_stores?: number | null;
   starts_at: string;
   trial_ends_at?: string;
+  initial_trial_seconds?: number | null;
   expires_at: string;
   created_at: string;
   updated_at: string;
@@ -488,7 +528,7 @@ export interface NotificationItem {
   title: string;
   message: string;
   severity: 'info' | 'warning' | 'critical' | 'success';
-  category?: 'general' | 'approval_request' | 'approval_active';
+  category?: 'general' | 'approval_request' | 'approval_active' | 'trial_reminder' | 'trial_expired';
   target_tenant_id?: string;
   metadata?: Record<string, unknown>;
   is_read: boolean;
@@ -925,7 +965,13 @@ export interface SaasInvoice {
   updated_at: string;
 }
 
-export type ApprovalEmailType = 'approval_request' | 'approval_active';
+export type ApprovalEmailType =
+  | 'approval_request'
+  | 'approval_active'
+  | 'trial_reminder'
+  | 'trial_expired'
+  | 'trial_under_review'
+  | 'trial_decision';
 export type EmailDispatchStatus = 'sent' | 'queued' | 'failed';
 
 export interface EmailNotification {
