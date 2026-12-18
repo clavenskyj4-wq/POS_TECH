@@ -13,6 +13,11 @@ Ce dossier `desktop/` contient une édition **autonome et indépendante** de POS
    - Toutes les données (catalogue, ventes, caisse, clients, fournisseurs, employés, journaux) sont enregistrées de façon atomique sur le disque dur dans :
      `%APPDATA%\pos-tech-desktop\data\pos_tech_store.json`
    - Des sauvegardes automatiques quotidiennes (14 derniers jours) sont également conservées dans `%APPDATA%\pos-tech-desktop\data\backups\`, avec possibilité de sauvegarde manuelle depuis **Paramètres → Créer une sauvegarde sur le disque** ou **Fichier → Sauvegarder**.
+4. **Désinstallation avec purge complète des données locales** :
+   - Le désinstallateur demande si vous souhaitez exporter les données POS_TECH avant la suppression. Si vous acceptez, la base locale et les sauvegardes automatiques sont copiées dans un dossier horodaté `Documents\POS_TECH_Sauvegarde_...`.
+   - Après ce choix, le dossier local sous `%APPDATA%\pos-tech-desktop` est purgé. Une nouvelle installation repart donc sur la configuration initiale et redemande la création du compte administrateur.
+   - Une désinstallation silencieuse ne peut pas afficher ce choix : elle purge les données sans export.
+   - Les sauvegardes exportées manuellement vers un autre emplacement, par exemple Documents ou une clé USB, ne sont pas supprimées.
 
 ---
 

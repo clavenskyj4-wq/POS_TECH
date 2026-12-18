@@ -45,7 +45,13 @@ export default defineConfig(({ mode }) => {
         : [
             VitePWA({
               registerType: 'autoUpdate',
-              includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png'],
+              includeAssets: [
+                'icon.svg',
+                'favicon.ico',
+                'apple-touch-icon.png',
+                'pwa-192x192.png',
+                'pwa-512x512.png',
+              ],
               manifest: {
                 id: '/',
                 name: 'POS_TECH — Gestion Commerciale SaaS',

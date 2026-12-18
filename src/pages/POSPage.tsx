@@ -6,7 +6,7 @@ import {
   Minus,
   Trash2,
   PauseCircle,
-  CreditCard,
+  Banknote,
   UserPlus,
   Clock,
   Tag,
@@ -920,34 +920,7 @@ export const POSPage: React.FC = () => {
               </div>
             )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <button
-                onClick={() => setConfirmClearCart(true)}
-                disabled={cart.length === 0}
-                title="Annuler la vente et vider le panier"
-                className="flex items-center justify-center gap-1 rounded-xl bg-slate-200 hover:bg-slate-300 disabled:opacity-50 text-[#071F49] py-2.5 text-xs font-bold"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                Annuler
-              </button>
-              <button
-                onClick={handleSuspend}
-                disabled={cart.length === 0}
-                title="Mettre ce panier en attente pour le reprendre plus tard"
-                className="flex items-center justify-center gap-1 rounded-xl bg-[#F59E0B] hover:bg-[#D97706] disabled:opacity-50 text-white py-2.5 text-xs font-bold"
-              >
-                <PauseCircle className="w-3.5 h-3.5" />
-                Attente
-              </button>
-              <button
-                onClick={handleSaveAsQuote}
-                disabled={cart.length === 0}
-                title="Enregistrer le panier actuel en Devis / Facture Proforma"
-                className="flex items-center justify-center gap-1 rounded-xl bg-[#7042DB] hover:bg-[#5B2EC4] disabled:opacity-50 text-white py-2.5 text-xs font-bold"
-              >
-                <FileText className="w-3.5 h-3.5" />
-                Devis
-              </button>
+            <div className="space-y-2">
               <button
                 onClick={() => {
                   if (!isRegisterOpen) {
@@ -966,11 +939,51 @@ export const POSPage: React.FC = () => {
                     ? 'Encaissement impossible : la caisse est fermée par un administrateur'
                     : "Passer à l'encaissement et générer le ticket (F4)"
                 }
-                className="flex items-center justify-center gap-1 rounded-xl bg-[#10B981] hover:bg-[#059669] disabled:opacity-50 text-white py-2.5 text-xs font-bold"
+                className="flex w-full items-center justify-between gap-3 rounded-xl bg-[#10B981] px-4 py-3 text-left text-white shadow-sm transition-colors hover:bg-[#059669] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <CreditCard className="w-3.5 h-3.5" />
-                Payer
+                <span className="flex items-center gap-3">
+                  <Banknote className="h-5 w-5 shrink-0" />
+                  <span>
+                    <span className="block text-sm font-extrabold">Encaisser la vente</span>
+                    <span className="block text-[11px] font-medium text-emerald-50">
+                      Valider le paiement et générer le ticket
+                    </span>
+                  </span>
+                </span>
+                <span className="shrink-0 rounded-lg bg-white/15 px-2 py-1 text-[11px] font-bold">
+                  F4
+                </span>
               </button>
+
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  onClick={handleSuspend}
+                  disabled={cart.length === 0}
+                  title="Mettre ce panier en attente pour le reprendre plus tard"
+                  className="flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 py-2.5 text-xs font-bold text-white transition-colors hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <PauseCircle className="h-4 w-4" />
+                  Attente
+                </button>
+                <button
+                  onClick={handleSaveAsQuote}
+                  disabled={cart.length === 0}
+                  title="Enregistrer le panier actuel en Devis / Facture Proforma"
+                  className="flex items-center justify-center gap-1.5 rounded-xl bg-[#7042DB] py-2.5 text-xs font-bold text-white transition-colors hover:bg-[#5B2EC4] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <FileText className="h-4 w-4" />
+                  Devis
+                </button>
+                <button
+                  onClick={() => setConfirmClearCart(true)}
+                  disabled={cart.length === 0}
+                  title="Annuler la vente et vider le panier"
+                  className="flex items-center justify-center gap-1.5 rounded-xl border border-red-200 bg-red-50 py-2.5 text-xs font-bold text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Annuler
+                </button>
+              </div>
             </div>
 
             <div className="flex items-center justify-center gap-3 pt-1 text-[10.5px] font-semibold text-slate-400">

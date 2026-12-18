@@ -347,6 +347,14 @@ const AppContent: React.FC<AppContentProps> = ({ desktopSetupDone, onDesktopSetu
           <ThermalReceiptModal
             isOpen={!activeSaleReceipt.minimized}
             onClose={closeSaleReceipt}
+            onNewSale={
+              hasPermission('pos.sell')
+                ? () => {
+                    closeSaleReceipt();
+                    setActiveModule('pos');
+                  }
+                : undefined
+            }
             onMinimize={() => setReceiptMinimized(true)}
             tenant={activeTenant}
             settings={settings}

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Printer, FileDown, CheckCircle2, Minimize2, ShieldCheck } from 'lucide-react';
+import { Printer, FileDown, CheckCircle2, Minimize2, ShieldCheck, ShoppingCart } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import {
   exportSaleReceiptA4Pdf,
@@ -21,6 +21,7 @@ type ReceiptPaperFormat = '58mm' | '80mm' | 'a4';
 interface ThermalReceiptModalProps {
   isOpen: boolean;
   onClose: () => void;
+  onNewSale?: () => void;
   onMinimize?: () => void;
   tenant: Tenant;
   settings: TenantSettings;
@@ -32,6 +33,7 @@ interface ThermalReceiptModalProps {
 export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
   isOpen,
   onClose,
+  onNewSale,
   onMinimize,
   tenant,
   settings,
@@ -407,6 +409,17 @@ export const ThermalReceiptModal: React.FC<ThermalReceiptModalProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onNewSale && (
+              <button
+                type="button"
+                onClick={onNewSale}
+                title="Fermer le reçu et commencer une nouvelle vente au POS"
+                className="flex items-center gap-1.5 rounded-lg bg-[#10B981] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#059669]"
+              >
+                <ShoppingCart className="h-3.5 w-3.5" />
+                Nouvelle vente
+              </button>
+            )}
             {onMinimize && (
               <button
                 type="button"

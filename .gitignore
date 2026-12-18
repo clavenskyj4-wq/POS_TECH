@@ -3,6 +3,7 @@ build/
 !desktop/build/
 !desktop/build/icon.png
 !desktop/build/icon.ico
+!desktop/build/installer.nsh
 dist/
 desktop/app-dist/
 desktop/dist-exe/

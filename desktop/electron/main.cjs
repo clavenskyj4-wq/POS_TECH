@@ -84,7 +84,7 @@ function createWindow() {
   const store = getStore();
   store.ensureDirectories();
 
-  const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
+  const iconPath = path.join(__dirname, '..', 'app-dist', 'assets', 'aistudio', 'pos-tech-icon.png');
   mainWindow = new BrowserWindow({
     width: 1320,
     height: 840,
