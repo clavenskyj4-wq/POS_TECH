@@ -1,0 +1,4 @@
+ALTER TABLE public.tenant_settings
+  ADD COLUMN IF NOT EXISTS document_watermark_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  ADD COLUMN IF NOT EXISTS document_show_qr BOOLEAN NOT NULL DEFAULT FALSE,
+  ADD COLUMN IF NOT EXISTS document_font_family TEXT NOT NULL DEFAULT 'Georgia';

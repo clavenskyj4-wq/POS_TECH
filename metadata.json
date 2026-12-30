@@ -1,0 +1,6 @@
+{
+  "name": "POS PRO",
+  "description": "Logiciel de gestion commerciale SaaS multi-entreprises, point de vente Offline-First et synchronisation Supabase.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

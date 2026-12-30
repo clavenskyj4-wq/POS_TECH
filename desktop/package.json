@@ -1,0 +1,20 @@
+{
+  "name": "pos-tech-desktop",
+  "version": "1.0.0",
+  "description": "POS_TECH Desktop — Logiciel de Caisse & Gestion Commerciale Locale pour Windows",
+  "main": "electron/main.cjs",
+  "author": "POS_TECH",
+  "license": "PROPRIETARY",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "pack": "electron-builder --dir",
+    "dist:win": "electron-builder --win nsis --config electron-builder.yml",
+    "dist:win64": "electron-builder --win nsis --x64 --config electron-builder.yml",
+    "dist:win32": "electron-builder --win nsis --ia32 --config electron-builder.yml"
+  },
+  "devDependencies": {
+    "electron": "^32.2.6",
+    "electron-builder": "^25.1.8"
+  }
+}
