@@ -115,6 +115,7 @@ export interface MobileMoneyDraft {
   modalOpen: boolean;
   provider: MobileMoneyProvider;
   tx_type: MobileMoneyTxType;
+  transfer_direction?: 'in' | 'out';
   phone_number: string;
   amount: string;
   useCustomFee: boolean;

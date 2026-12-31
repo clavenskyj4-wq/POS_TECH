@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowDownToLine,
   Award,
   CalendarRange,
   Clock,
@@ -14,6 +15,7 @@ import {
   TrendingUp,
   UserCheck,
   Users,
+  Wallet,
 } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { useLiveQuery } from 'dexie-react-hooks';
@@ -76,6 +78,11 @@ export const ReportsPage: React.FC = () => {
       () => db.loyaltyTransactions.where('tenant_id').equals(activeTenantId).toArray(),
       [activeTenantId]
     ) || [];
+  const mobileMoneyTransactions =
+    useLiveQuery(
+      () => db.mobileMoneyTransactions.where('tenant_id').equals(activeTenantId).toArray(),
+      [activeTenantId]
+    ) || [];
 
   const currency = settings?.currency || DEFAULT_CURRENCY;
 
@@ -117,6 +124,39 @@ export const ReportsPage: React.FC = () => {
       endDateStr: end.toISOString().slice(0, 10),
     };
   }, [period, customFrom, customTo]);
+
+  const mobileMoneySummary = useMemo(() => {
+    const opening = settings?.mobile_money_opening_balances || {};
+    const completed = mobileMoneyTransactions.filter((transaction) => transaction.status === 'completed');
+    const balanceFor = (provider: 'moncash' | 'natcash') =>
+      (opening[provider] || 0) +
+      completed
+        .filter((transaction) => transaction.provider === provider)
+        .reduce((balance, transaction) => {
+          if (transaction.tx_type === 'deposit') return balance + transaction.total_amount;
+          if (transaction.tx_type === 'withdrawal') return balance - transaction.total_amount;
+          if (transaction.balance_direction === 'in') return balance + transaction.total_amount;
+          if (transaction.balance_direction === 'out') return balance - transaction.total_amount;
+          return balance;
+        }, 0);
+    const inPeriod = completed.filter((transaction) => {
+      const timestamp = new Date(transaction.created_at).getTime();
+      return timestamp >= dateBounds.startMs && timestamp <= dateBounds.endMs;
+    });
+    const periodNet = inPeriod.reduce((total, transaction) => {
+      if (transaction.tx_type === 'deposit') return total + transaction.total_amount;
+      if (transaction.tx_type === 'withdrawal') return total - transaction.total_amount;
+      if (transaction.balance_direction === 'in') return total + transaction.total_amount;
+      if (transaction.balance_direction === 'out') return total - transaction.total_amount;
+      return total;
+    }, 0);
+    return {
+      moncashBalance: balanceFor('moncash'),
+      natcashBalance: balanceFor('natcash'),
+      periodNet,
+      periodCount: inPeriod.length,
+    };
+  }, [mobileMoneyTransactions, settings?.mobile_money_opening_balances, dateBounds]);
 
   const periodLabel = useMemo(() => {
     if (period === 'custom') {
@@ -467,6 +507,36 @@ export const ReportsPage: React.FC = () => {
           </p>
           <p className="text-[11px] text-slate-400 mt-1">
             Vente pot. : {formatCurrency(biData.pnl.stockRetailValue, currency)}
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+            <Wallet className="h-4 w-4 text-[#0875F9]" /> Solde MonCash
+          </div>
+          <p className="mt-2 text-xl font-extrabold tabular-nums text-[#071F49]">
+            {formatCurrency(mobileMoneySummary.moncashBalance, currency)}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+            <Wallet className="h-4 w-4 text-[#0875F9]" /> Solde NatCash
+          </div>
+          <p className="mt-2 text-xl font-extrabold tabular-nums text-[#071F49]">
+            {formatCurrency(mobileMoneySummary.natcashBalance, currency)}
+          </p>
+        </div>
+        <div className="rounded-2xl border border-slate-200/80 bg-white p-4">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-500">
+            <ArrowDownToLine className="h-4 w-4 text-[#10B981]" /> Flux mobile sur la période
+          </div>
+          <p className="mt-2 text-xl font-extrabold tabular-nums text-[#071F49]">
+            {formatCurrency(mobileMoneySummary.periodNet, currency)}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-400">
+            {mobileMoneySummary.periodCount} opération(s) comptabilisée(s)
           </p>
         </div>
       </div>

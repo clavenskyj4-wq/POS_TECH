@@ -151,6 +151,7 @@ export interface MobileMoneyTransaction {
   reference: string;
   provider: MobileMoneyProvider;
   tx_type: MobileMoneyTxType;
+  balance_direction?: 'in' | 'out';
   phone_number: string;
   amount: number;
   fee: number;
@@ -197,6 +198,7 @@ export interface TenantSettings {
   exchange_rates?: Record<string, number>;
   pos_pin_lock_enabled?: boolean;
   mobile_money_fees?: MobileMoneyFeeConfig;
+  mobile_money_opening_balances?: Partial<Record<MobileMoneyProvider, number>>;
   product_label_config?: import('../utils/labelTemplates').ProductLabelConfig;
   updated_at: string;
 }

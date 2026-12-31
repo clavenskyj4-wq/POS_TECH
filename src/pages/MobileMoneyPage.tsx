@@ -13,6 +13,7 @@ import {
   Ban,
   UserCheck,
   Receipt,
+  Wallet,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../offline/dexieDb';
@@ -60,6 +61,7 @@ function createEmptyMobileMoneyDraft(): MobileMoneyDraft {
     modalOpen: true,
     provider: 'moncash',
     tx_type: 'deposit',
+    transfer_direction: 'out',
     phone_number: '+509 ',
     amount: '',
     useCustomFee: false,
@@ -136,6 +138,18 @@ export const MobileMoneyPage: React.FC<MobileMoneyPageProps> = ({ onOpenFeeSetti
     const deposits = completed.filter((t) => t.tx_type === 'deposit');
     const withdrawals = completed.filter((t) => t.tx_type === 'withdrawal');
     const transfers = completed.filter((t) => t.tx_type === 'transfer');
+    const openingBalances = settings?.mobile_money_opening_balances || {};
+    const getBalance = (provider: MobileMoneyProvider) =>
+      (openingBalances[provider] || 0) +
+      completed
+        .filter((t) => t.provider === provider)
+        .reduce((balance, t) => {
+          if (t.tx_type === 'deposit') return balance + t.total_amount;
+          if (t.tx_type === 'withdrawal') return balance - t.total_amount;
+          if (t.balance_direction === 'in') return balance + t.total_amount;
+          if (t.balance_direction === 'out') return balance - t.total_amount;
+          return balance;
+        }, 0);
 
     return {
       depositSum: deposits.reduce((s, t) => s + t.amount, 0),
@@ -147,8 +161,10 @@ export const MobileMoneyPage: React.FC<MobileMoneyPageProps> = ({ onOpenFeeSetti
       feeSum: completed.reduce((s, t) => s + t.fee, 0),
       moncashCount: completed.filter((t) => t.provider === 'moncash').length,
       natcashCount: completed.filter((t) => t.provider === 'natcash').length,
+      moncashBalance: getBalance('moncash'),
+      natcashBalance: getBalance('natcash'),
     };
-  }, [transactions]);
+  }, [transactions, settings?.mobile_money_opening_balances]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -224,6 +240,12 @@ export const MobileMoneyPage: React.FC<MobileMoneyPageProps> = ({ onOpenFeeSetti
       reference: refNumber,
       provider: mmDraft.provider,
       tx_type: mmDraft.tx_type,
+      balance_direction:
+        mmDraft.tx_type === 'deposit'
+          ? 'in'
+          : mmDraft.tx_type === 'withdrawal'
+            ? 'out'
+            : mmDraft.transfer_direction,
       phone_number: cleanPhone,
       amount: Math.round(parsedAmount * 100) / 100,
       fee: Math.round(effectiveFee * 100) / 100,
@@ -522,6 +544,27 @@ export const MobileMoneyPage: React.FC<MobileMoneyPageProps> = ({ onOpenFeeSetti
         </div>
       </div>
 
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        {([
+          ['moncash', 'MonCash', stats.moncashBalance],
+          ['natcash', 'NatCash', stats.natcashBalance],
+        ] as const).map(([provider, label, balance]) => (
+          <div
+            key={provider}
+            className="rounded-2xl border border-slate-200/80 bg-gradient-to-r from-[#071F49] to-[#0B2A63] p-5 text-white"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-blue-100">Solde comptable {label}</span>
+              <Wallet className="h-4 w-4 text-blue-200" />
+            </div>
+            <p className="mt-2 text-2xl font-extrabold tabular-nums">{formatCurrency(balance, currency)}</p>
+            <p className="mt-1 text-[11px] text-blue-100">
+              Solde initial + dépôts/entrées − retraits/sorties
+            </p>
+          </div>
+        ))}
+      </div>
+
       {/* Filters */}
       <div className="bg-white rounded-2xl border border-slate-200/80 p-4 flex flex-col lg:flex-row lg:items-center gap-3">
         <div className="relative flex-1 min-w-[220px]">
@@ -750,6 +793,24 @@ export const MobileMoneyPage: React.FC<MobileMoneyPageProps> = ({ onOpenFeeSetti
               </div>
             </div>
           </div>
+
+          {mmDraft.tx_type === 'transfer' && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-600 mb-1.5">
+                Sens du transfert <RequiredMark />
+              </label>
+              <select
+                value={mmDraft.transfer_direction || 'out'}
+                onChange={(e) =>
+                  updateDraft({ transfer_direction: e.target.value as 'in' | 'out' })
+                }
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-semibold text-[#071F49]"
+              >
+                <option value="in">Entrée dans la caisse mobile</option>
+                <option value="out">Sortie de la caisse mobile</option>
+              </select>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>

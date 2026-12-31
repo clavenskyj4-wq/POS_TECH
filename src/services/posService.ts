@@ -121,6 +121,12 @@ export async function completeSale(input: CheckoutInput): Promise<CheckoutResult
         .filter((p) => p.method !== 'credit' && p.method !== 'store_credit')
         .reduce((acc, p) => acc + p.amount, 0) * 100
     ) / 100;
+  const physicalCashPaid =
+    Math.round(
+        activeMethods
+          .filter((p) => p.method === 'cash')
+          .reduce((acc, p) => acc + p.amount, 0) * 100
+    ) / 100;
   const paidAmount = Math.round((cashLikePaid + storeCreditPaid) * 100) / 100;
   const totalCovered = Math.round((paidAmount + creditAmount) * 100) / 100;
 
@@ -475,8 +481,9 @@ export async function completeSale(input: CheckoutInput): Promise<CheckoutResult
         }
       }
 
-      // Update active open cash register ONLY with actual cash/card/mobile collected (never credit or store_credit)
-      const netReceived = Math.min(cashDueAfterAvoir, cashLikePaid);
+      // Update the physical cash register only with cash collected. Card and mobile-money
+      // payments are tracked separately in their payment methods.
+      const netReceived = Math.min(cashDueAfterAvoir, physicalCashPaid);
       if (netReceived > 0) {
         updatedRegister = {
           ...openRegister,
@@ -486,7 +493,7 @@ export async function completeSale(input: CheckoutInput): Promise<CheckoutResult
 
         let remainingCashCap = netReceived;
         for (const p of paymentRecords) {
-          if (p.method === 'credit' || p.method === 'store_credit') continue;
+          if (p.method !== 'cash') continue;
           const applied = Math.round(Math.min(p.amount, remainingCashCap) * 100) / 100;
           if (applied > 0) {
             remainingCashCap = Math.max(0, Math.round((remainingCashCap - applied) * 100) / 100);
@@ -947,11 +954,13 @@ export async function recordSaleBalancePayment(
       await db.sales.put(updatedSale);
       await db.payments.add(paymentRecord);
 
-      updatedRegister = {
-        ...openRegister,
-        current_balance: Math.round((openRegister.current_balance + appliedAmount) * 100) / 100,
-      };
-      await db.cashRegisters.put(updatedRegister);
+      if (params.method === 'cash') {
+        updatedRegister = {
+          ...openRegister,
+          current_balance: Math.round((openRegister.current_balance + appliedAmount) * 100) / 100,
+        };
+        await db.cashRegisters.put(updatedRegister);
+      }
 
       cashTx = {
         id: generateUuid(),

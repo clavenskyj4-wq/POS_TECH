@@ -206,6 +206,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
     loyalty_earn_amount: String(settings?.loyalty_earn_amount ?? 100),
     loyalty_point_value: String(settings?.loyalty_point_value ?? 1),
     pos_pin_lock_enabled: settings?.pos_pin_lock_enabled ?? true,
+    moncash_opening_balance: String(settings?.mobile_money_opening_balances?.moncash ?? 0),
+    natcash_opening_balance: String(settings?.mobile_money_opening_balances?.natcash ?? 0),
   });
   const [exchangeRates, setExchangeRates] = useState<Array<{ currency: string; rate: string }>>(() =>
     Object.entries(settings?.exchange_rates || {}).map(([currency, rate]) => ({
@@ -249,6 +251,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
         loyalty_earn_amount: String(settings.loyalty_earn_amount ?? 100),
         loyalty_point_value: String(settings.loyalty_point_value ?? 1),
         pos_pin_lock_enabled: settings.pos_pin_lock_enabled ?? true,
+        moncash_opening_balance: String(settings.mobile_money_opening_balances?.moncash ?? 0),
+        natcash_opening_balance: String(settings.mobile_money_opening_balances?.natcash ?? 0),
       });
       setExchangeRates(
         Object.entries(settings.exchange_rates || {}).map(([currency, rate]) => ({
@@ -483,6 +487,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
     const updatedSettings = {
       ...settings,
       mobile_money_fees: feeConfig,
+      mobile_money_opening_balances: {
+        moncash: Math.max(0, parseFloat(companyForm.moncash_opening_balance) || 0),
+        natcash: Math.max(0, parseFloat(companyForm.natcash_opening_balance) || 0),
+      },
       updated_at: now,
     };
     await db.tenantSettings.put(updatedSettings);
@@ -1620,6 +1628,41 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
                 >
                   <RotateCcw className="w-3.5 h-3.5" /> Défaut
                 </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="rounded-2xl border border-red-100 bg-red-50/40 p-4">
+                <label className="block text-xs font-bold text-[#071F49] mb-1.5">
+                  Solde initial MonCash ({CURRENCY_SYMBOLS[companyForm.currency] || companyForm.currency})
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={companyForm.moncash_opening_balance}
+                  onChange={(e) => setCompanyForm((prev) => ({ ...prev, moncash_opening_balance: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-bold tabular-nums"
+                />
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  Montant réellement disponible au démarrage du suivi comptable.
+                </p>
+              </div>
+              <div className="rounded-2xl border border-blue-100 bg-blue-50/40 p-4">
+                <label className="block text-xs font-bold text-[#071F49] mb-1.5">
+                  Solde initial NatCash ({CURRENCY_SYMBOLS[companyForm.currency] || companyForm.currency})
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={companyForm.natcash_opening_balance}
+                  onChange={(e) => setCompanyForm((prev) => ({ ...prev, natcash_opening_balance: e.target.value }))}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm font-bold tabular-nums"
+                />
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  Montant réellement disponible au démarrage du suivi comptable.
+                </p>
               </div>
             </div>
 

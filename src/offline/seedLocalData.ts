@@ -800,6 +800,7 @@ export async function ensureSeeded(): Promise<void> {
       loyalty_earn_amount: 100,
       loyalty_point_value: 1,
       mobile_money_fees: DEFAULT_MOBILE_MONEY_FEES,
+      mobile_money_opening_balances: { moncash: 0, natcash: 0 },
       updated_at: isoNow,
     },
   ];

@@ -62,17 +62,17 @@ export const PhoneInput: React.FC<PhoneInputProps> = ({
   const activeDial = getDialByCode(selectedCode);
 
   return (
-    <div className={`flex items-stretch gap-1.5 ${className}`}>
+    <div className={`grid min-w-0 grid-cols-[96px_minmax(0,1fr)] items-stretch gap-1.5 sm:grid-cols-[112px_minmax(0,1fr)] ${className}`}>
       <select
         value={selectedCode}
         onChange={(e) => handleCodeChange(e.target.value)}
         aria-label="Indicatif pays"
         title="Choisir l'indicatif téléphonique du pays"
-        className="rounded-xl border border-slate-300 bg-slate-50 px-2 py-2 text-xs font-bold text-[#071F49] focus:outline-none focus:ring-2 focus:ring-[#0875F9] max-w-[155px] shrink-0 cursor-pointer"
+        className="min-w-0 rounded-xl border border-slate-300 bg-slate-50 px-2 py-2 text-xs font-bold text-[#071F49] focus:outline-none focus:ring-2 focus:ring-[#0875F9] cursor-pointer"
       >
         {COUNTRY_CODES.map((c) => (
           <option key={c.code} value={c.code}>
-            ({c.code}) {c.country}
+            +{c.dial.replace('+', '')} · {c.country}
           </option>
         ))}
       </select>
@@ -92,7 +92,7 @@ export const PhoneInput: React.FC<PhoneInputProps> = ({
           onKeyDown={handleKeyDown}
           onChange={(e) => handleNumberChange(e.target.value)}
           placeholder={placeholder}
-          className="flex-1 min-w-0 px-2.5 py-2 text-sm bg-transparent tabular-nums focus:outline-none"
+          className="min-w-0 w-full flex-1 px-2.5 py-2 text-base sm:text-sm bg-transparent tabular-nums tracking-wide focus:outline-none"
         />
       </div>
     </div>

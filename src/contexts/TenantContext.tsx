@@ -710,6 +710,7 @@ export const TenantProvider: React.FC<{
         allow_partial_payments: true,
         low_stock_default_threshold: 10,
         mobile_money_fees: DEFAULT_MOBILE_MONEY_FEES,
+        mobile_money_opening_balances: { moncash: 0, natcash: 0 },
         updated_at: now,
       };
 

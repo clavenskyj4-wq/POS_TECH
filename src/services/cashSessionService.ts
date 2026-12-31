@@ -131,7 +131,7 @@ export async function computeSessionSnapshot(session: CashSession): Promise<Sess
   const register = await db.cashRegisters.get(session.register_id);
   const computedExpected =
     Math.round(
-      (session.opening_balance + salesCash + salesCard + salesMobile + cashIn - cashOut - expensesTotal - refundsTotal) *
+      (session.opening_balance + salesCash + cashIn - cashOut - expensesTotal - refundsTotal) *
         100
     ) / 100;
 
