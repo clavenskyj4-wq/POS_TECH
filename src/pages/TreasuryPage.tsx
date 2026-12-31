@@ -821,29 +821,6 @@ export const TreasuryPage: React.FC = () => {
             </p>
           </div>
 
-          {liveActiveSnapshot && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4">
-                <p className="text-xs font-semibold text-blue-700">MonCash / NatCash — entrées</p>
-                <p className="mt-2 text-xl font-extrabold tabular-nums text-[#071F49]">
-                  {formatCurrency(liveActiveSnapshot.mobile_money_in_total, currency)}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
-                <p className="text-xs font-semibold text-amber-700">MonCash / NatCash — sorties</p>
-                <p className="mt-2 text-xl font-extrabold tabular-nums text-[#071F49]">
-                  {formatCurrency(liveActiveSnapshot.mobile_money_out_total, currency)}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-slate-200 bg-white p-4">
-                <p className="text-xs font-semibold text-slate-500">Flux mobile dans la période de caisse</p>
-                <p className="mt-2 text-xl font-extrabold tabular-nums text-[#071F49]">
-                  {formatCurrency(liveActiveSnapshot.mobile_money_net_total, currency)}
-                </p>
-                <p className="mt-1 text-[11px] text-slate-400">{liveActiveSnapshot.mobile_money_transaction_count} opération(s)</p>
-              </div>
-            </div>
-          )}
           {canOperateSession && activeRegister && (
             <button
               type="button"
@@ -886,6 +863,32 @@ export const TreasuryPage: React.FC = () => {
           </p>
         </div>
       </div>
+
+      {liveActiveSnapshot && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="min-h-24 rounded-2xl border border-blue-200 bg-blue-50 p-4">
+            <p className="text-xs font-semibold text-blue-700">MonCash / NatCash — entrées</p>
+            <p className="mt-2 text-xl font-extrabold tabular-nums text-[#071F49]">
+              {formatCurrency(liveActiveSnapshot.mobile_money_in_total, currency)}
+            </p>
+          </div>
+          <div className="min-h-24 rounded-2xl border border-amber-200 bg-amber-50 p-4">
+            <p className="text-xs font-semibold text-amber-700">MonCash / NatCash — sorties</p>
+            <p className="mt-2 text-xl font-extrabold tabular-nums text-[#071F49]">
+              {formatCurrency(liveActiveSnapshot.mobile_money_out_total, currency)}
+            </p>
+          </div>
+          <div className="min-h-24 rounded-2xl border border-slate-200 bg-white p-4">
+            <p className="text-xs font-semibold text-slate-500">Flux mobile dans la période de caisse</p>
+            <p className="mt-2 text-xl font-extrabold tabular-nums text-[#071F49]">
+              {formatCurrency(liveActiveSnapshot.mobile_money_net_total, currency)}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-400">
+              {liveActiveSnapshot.mobile_money_transaction_count} opération(s)
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* TAB 1: Active Session & Live Cash Flow */}
       {tab === 'active' && (
