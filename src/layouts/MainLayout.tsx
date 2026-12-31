@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Home,
   ShoppingCart,
@@ -150,7 +150,14 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
   const [scanningAlerts, setScanningAlerts] = useState(false);
 
   const desktopMode = isDesktopEdition();
+  const shortcuts = settings?.keyboard_shortcuts || {};
+  const shortcutByModule = useMemo(
+    () => new Map(Object.entries(shortcuts).filter(([, key]) => Boolean(key))),
+    [shortcuts]
+  );
+  const moduleVisibility = settings?.module_visibility || {};
   const isNavItemAllowed = (item: NavItemConfig) => {
+    if (moduleVisibility[item.id] === false) return false;
     if (item.requiredPerm) return hasPermission(item.requiredPerm);
     if (item.requiredAnyPerm && item.requiredAnyPerm.length > 0) {
       return item.requiredAnyPerm.some((perm) => hasPermission(perm));
@@ -163,6 +170,30 @@ export const MainLayout: React.FC<MainLayoutProps> = ({
       : item
   );
   const visibleMobileNavItems = MOBILE_BOTTOM_NAV.filter(isNavItemAllowed);
+
+  useEffect(() => {
+    const handleShortcut = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      const eventKey = event.key.toUpperCase();
+      const match = Array.from(shortcutByModule.entries()).find(([, configured]) => {
+        const normalized = String(configured).toUpperCase().replace(/\s+/g, '');
+        if (normalized === eventKey) return true;
+        if (normalized === `CTRL+${eventKey}`) return event.ctrlKey || event.metaKey;
+        if (normalized === `ALT+${eventKey}`) return event.altKey;
+        if (normalized === `SHIFT+${eventKey}`) return event.shiftKey;
+        return normalized === `CTRL+SHIFT+${eventKey}` && (event.ctrlKey || event.metaKey) && event.shiftKey;
+      });
+      if (!match) return;
+      const module = match[0] as AppModuleId;
+      if (visibleNavItems.some((item) => item.id === module)) {
+        event.preventDefault();
+        onNavigate(module);
+      }
+    };
+    document.addEventListener('keydown', handleShortcut);
+    return () => document.removeEventListener('keydown', handleShortcut);
+  }, [shortcutByModule, visibleNavItems, onNavigate]);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => {

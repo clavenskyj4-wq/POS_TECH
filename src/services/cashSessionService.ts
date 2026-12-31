@@ -75,12 +75,21 @@ export interface SessionSnapshotTotals {
   cash_out_total: number;
   expenses_total: number;
   refunds_total: number;
+  mobile_money_in_total: number;
+  mobile_money_out_total: number;
+  mobile_money_net_total: number;
+  mobile_money_transaction_count: number;
   transactions: CashTransaction[];
 }
 
 export async function computeSessionSnapshot(session: CashSession): Promise<SessionSnapshotTotals> {
   const endTime = session.closed_at || '9999-12-31T23:59:59.999Z';
   const allTxs = await db.cashTransactions.where('tenant_id').equals(session.tenant_id).toArray();
+  const mobileMoneyTxs = await db.mobileMoneyTransactions
+    .where('tenant_id')
+    .equals(session.tenant_id)
+    .filter((t) => t.created_at >= session.opened_at && t.created_at <= endTime && t.status === 'completed')
+    .toArray();
 
   const sessionTxs = allTxs
     .filter((t) => {
@@ -127,6 +136,12 @@ export async function computeSessionSnapshot(session: CashSession): Promise<Sess
   const cashOut = sessionTxs.filter((t) => t.type === 'out').reduce((acc, t) => acc + t.amount, 0);
   const expensesTotal = sessionTxs.filter((t) => t.type === 'expense').reduce((acc, t) => acc + t.amount, 0);
   const refundsTotal = sessionTxs.filter((t) => t.type === 'refund').reduce((acc, t) => acc + t.amount, 0);
+  const mobileMoneyIn = mobileMoneyTxs
+    .filter((t) => t.tx_type === 'deposit' || t.balance_direction === 'in')
+    .reduce((sum, t) => sum + t.total_amount, 0);
+  const mobileMoneyOut = mobileMoneyTxs
+    .filter((t) => t.tx_type === 'withdrawal' || t.balance_direction === 'out')
+    .reduce((sum, t) => sum + t.total_amount, 0);
 
   const register = await db.cashRegisters.get(session.register_id);
   const computedExpected =
@@ -153,6 +168,10 @@ export async function computeSessionSnapshot(session: CashSession): Promise<Sess
     expenses_total: Math.round(expensesTotal * 100) / 100,
     refunds_total: Math.round(refundsTotal * 100) / 100,
     transactions: sessionTxs,
+    mobile_money_in_total: Math.round(mobileMoneyIn * 100) / 100,
+    mobile_money_out_total: Math.round(mobileMoneyOut * 100) / 100,
+    mobile_money_net_total: Math.round((mobileMoneyIn - mobileMoneyOut) * 100) / 100,
+    mobile_money_transaction_count: mobileMoneyTxs.length,
   };
 }
 

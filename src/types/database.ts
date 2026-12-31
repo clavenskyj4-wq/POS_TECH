@@ -201,6 +201,8 @@ export interface TenantSettings {
   pos_pin_lock_enabled?: boolean;
   mobile_money_fees?: MobileMoneyFeeConfig;
   mobile_money_opening_balances?: Partial<Record<MobileMoneyProvider, number>>;
+  module_visibility?: ModuleVisibilitySettings;
+  keyboard_shortcuts?: Record<AppModuleId, string>;
   product_label_config?: import('../utils/labelTemplates').ProductLabelConfig;
   updated_at: string;
 }
@@ -1225,3 +1227,14 @@ export type AppModuleId =
   | 'users'
   | 'audit'
   | 'settings';
+
+export type ModuleVisibilitySettings = Partial<Record<AppModuleId, boolean>>;
+
+export interface KeyboardShortcutConfig {
+  key: string;
+  ctrl?: boolean;
+  alt?: boolean;
+  shift?: boolean;
+  module: AppModuleId;
+  label: string;
+}

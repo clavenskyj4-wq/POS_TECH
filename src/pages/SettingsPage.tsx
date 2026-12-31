@@ -89,6 +89,7 @@ import type {
   MobileMoneyFeeRuleMode,
   MobileMoneyProvider,
   MobileMoneyTxType,
+  AppModuleId,
   TenantSettings,
 } from '../types/database';
 
@@ -98,6 +99,7 @@ export type SettingsTab =
   | 'labels'
   | 'billing'
   | 'mobile_money'
+  | 'interface'
   | 'google'
   | 'supabase'
   | 'sync';
@@ -220,6 +222,56 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
   const [feeConfig, setFeeConfig] = useState<MobileMoneyFeeConfig>(() =>
     mergeMobileMoneyFees(settings?.mobile_money_fees)
   );
+  const interfaceModules: Array<{ id: AppModuleId; label: string }> = [
+    { id: 'dashboard', label: 'Tableau de bord' },
+    { id: 'pos', label: 'Point de vente' },
+    { id: 'sales', label: 'Ventes' },
+    { id: 'returns', label: 'Retours & échanges' },
+    { id: 'products', label: 'Produits' },
+    { id: 'categories', label: 'Catégories' },
+    { id: 'stock', label: 'Stock' },
+    { id: 'promotions', label: 'Promotions & tarifs' },
+    { id: 'customers', label: 'Clients' },
+    { id: 'suppliers', label: 'Fournisseurs' },
+    { id: 'purchases', label: 'Achats' },
+    { id: 'treasury', label: 'Trésorerie' },
+    { id: 'mobile_money', label: 'MonCash / NatCash' },
+    { id: 'reports', label: 'Rapports' },
+    { id: 'accounting', label: 'Comptabilité' },
+    { id: 'hr', label: 'Ressources humaines' },
+    { id: 'users', label: 'Utilisateurs' },
+    { id: 'audit', label: "Journal d'audit" },
+  ];
+  const [moduleVisibility, setModuleVisibility] = useState<NonNullable<TenantSettings['module_visibility']>>(
+    settings?.module_visibility || {}
+  );
+  const [keyboardShortcuts, setKeyboardShortcuts] = useState<NonNullable<TenantSettings['keyboard_shortcuts']>>(
+    settings?.keyboard_shortcuts || ({} as NonNullable<TenantSettings['keyboard_shortcuts']>)
+  );
+
+  useEffect(() => {
+    setModuleVisibility(settings?.module_visibility || {});
+    setKeyboardShortcuts(settings?.keyboard_shortcuts || ({} as NonNullable<TenantSettings['keyboard_shortcuts']>));
+  }, [settings?.module_visibility, settings?.keyboard_shortcuts]);
+
+  const saveInterfaceSettings = async () => {
+    if (!settings) return;
+    const updatedSettings: TenantSettings = {
+      ...settings,
+      module_visibility: moduleVisibility,
+      keyboard_shortcuts: keyboardShortcuts,
+      updated_at: new Date().toISOString(),
+    };
+    await db.tenantSettings.put(updatedSettings);
+    await enqueueSyncOperation({
+      tenantId: activeTenantId,
+      tableName: 'tenant_settings',
+      operation: 'upsert',
+      recordId: settings.id,
+      payload: updatedSettings,
+    });
+    showToast('Interface enregistrée', 'Modules et raccourcis clavier mis à jour.', 'success');
+  };
   const [feeProviderTab, setFeeProviderTab] = useState<MobileMoneyProvider>('moncash');
   const [simType, setSimType] = useState<MobileMoneyTxType>('withdrawal');
   const [simAmount, setSimAmount] = useState('2500');
@@ -648,6 +700,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
                   ]
                 : []),
               { id: 'mobile_money', label: 'MonCash / NatCash', title: 'Définir les frais dynamiques MonCash et NatCash' },
+              { id: 'interface', label: 'Interface & raccourcis', title: 'Activer/désactiver les modules et configurer les raccourcis clavier' },
               ...(desktopMode
                 ? [
                     { id: 'google', label: 'Google Drive / Sheets', title: 'Configurer la sauvegarde et le miroir Google Sheets' },
@@ -686,6 +739,59 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialTab = 'compan
           )}
         </div>
       </div>
+
+      {tab === 'interface' && (
+        <div className="space-y-5">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5">
+            <h2 className="text-sm font-extrabold text-[#071F49]">Modules visibles dans la barre latérale</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Les modules désactivés restent protégés par leurs permissions et sont simplement masqués.
+            </p>
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+              {interfaceModules.map((module) => (
+                <label key={module.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-semibold text-[#071F49]">
+                  <span>{module.label}</span>
+                  <input
+                    type="checkbox"
+                    checked={moduleVisibility[module.id] !== false}
+                    onChange={(e) =>
+                      setModuleVisibility((prev) => ({ ...prev, [module.id]: e.target.checked }))
+                    }
+                    className="h-4 w-4 accent-[#0875F9]"
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-5">
+            <h2 className="text-sm font-extrabold text-[#071F49]">Raccourcis clavier rapides</h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Exemples : F4, F6, Ctrl+P, Alt+C. Évitez les raccourcis déjà utilisés pour saisir du texte.
+            </p>
+            <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {interfaceModules.map((module) => (
+                <label key={module.id} className="grid grid-cols-[1fr_120px] items-center gap-3 rounded-xl border border-slate-200 px-3 py-2.5">
+                  <span className="text-xs font-semibold text-[#071F49]">{module.label}</span>
+                  <input
+                    value={keyboardShortcuts[module.id] || ''}
+                    onChange={(e) =>
+                      setKeyboardShortcuts((prev) => ({ ...prev, [module.id]: e.target.value }))
+                    }
+                    placeholder="Ex. F6"
+                    className="rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-bold uppercase"
+                  />
+                </label>
+              ))}
+            </div>
+            <div className="mt-4 flex justify-end">
+              <button type="button" onClick={() => void saveInterfaceSettings()} className="inline-flex items-center gap-2 rounded-xl bg-[#0875F9] px-4 py-2 text-xs font-bold text-white">
+                <Save className="h-4 w-4" /> Enregistrer l&apos;interface
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {tab === 'company' && (
         <form onSubmit={handleSaveCompany} noValidate className="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-xs space-y-5">
