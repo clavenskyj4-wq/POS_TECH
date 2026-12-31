@@ -125,6 +125,90 @@ BEGIN
   END IF;
 END $$;
 
+-- ============================================================================
+-- MODULE COMPTABILITÉ PROFESSIONNELLE (socle tenant-isolé)
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS public.accounting_fiscal_years (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','closed')),
+  closed_at TIMESTAMPTZ,
+  closed_by UUID REFERENCES public.profiles(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (tenant_id,name),
+  CHECK (end_date > start_date)
+);
+
+CREATE TABLE IF NOT EXISTS public.accounting_accounts (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  account_type TEXT NOT NULL CHECK (account_type IN ('asset','liability','equity','income','expense')),
+  normal_balance TEXT NOT NULL CHECK (normal_balance IN ('debit','credit')),
+  parent_id UUID REFERENCES public.accounting_accounts(id),
+  currency TEXT NOT NULL DEFAULT 'HTG',
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  allow_manual BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (tenant_id,code)
+);
+
+CREATE TABLE IF NOT EXISTS public.accounting_journals (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  journal_type TEXT NOT NULL CHECK (journal_type IN ('sales','purchases','cash','bank','mobile_money','general')),
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (tenant_id,code)
+);
+
+CREATE TABLE IF NOT EXISTS public.accounting_entries (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  fiscal_year_id UUID NOT NULL REFERENCES public.accounting_fiscal_years(id),
+  journal_id UUID NOT NULL REFERENCES public.accounting_journals(id),
+  entry_number TEXT NOT NULL,
+  entry_date DATE NOT NULL,
+  description TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','validated','cancelled')),
+  source_module TEXT NOT NULL,
+  source_id TEXT,
+  source_reference TEXT,
+  correction_of UUID REFERENCES public.accounting_entries(id),
+  currency TEXT NOT NULL DEFAULT 'HTG',
+  exchange_rate NUMERIC(18,6) NOT NULL DEFAULT 1 CHECK (exchange_rate > 0),
+  created_by UUID REFERENCES public.profiles(id),
+  validated_by UUID REFERENCES public.profiles(id),
+  validated_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (tenant_id,entry_number),
+  UNIQUE (tenant_id,source_module,source_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.accounting_entry_lines (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  entry_id UUID NOT NULL REFERENCES public.accounting_entries(id) ON DELETE CASCADE,
+  account_id UUID NOT NULL REFERENCES public.accounting_accounts(id),
+  description TEXT,
+  debit NUMERIC(18,2) NOT NULL DEFAULT 0 CHECK (debit >= 0),
+  credit NUMERIC(18,2) NOT NULL DEFAULT 0 CHECK (credit >= 0),
+  debit_base NUMERIC(18,2) NOT NULL DEFAULT 0 CHECK (debit_base >= 0),
+  credit_base NUMERIC(18,2) NOT NULL DEFAULT 0 CHECK (credit_base >= 0),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  CHECK ((debit > 0 AND credit = 0) OR (credit > 0 AND debit = 0))
+);
+
 CREATE TABLE IF NOT EXISTS public.roles (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   code TEXT UNIQUE NOT NULL CHECK (code IN ('super_admin', 'tenant_admin', 'manager', 'cashier', 'stock_keeper', 'accountant')),
@@ -1544,6 +1628,285 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION public.post_sale_accounting()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE v_year UUID; v_journal UUID; v_entry UUID; v_debit UUID; v_client UUID; v_revenue UUID; v_tax UUID;
+DECLARE v_paid NUMERIC(18,2); v_remaining NUMERIC(18,2); v_net NUMERIC(18,2);
+BEGIN
+  IF NEW.status IN ('cancelled','refunded') THEN RETURN NEW; END IF;
+  SELECT id INTO v_year FROM public.accounting_fiscal_years WHERE tenant_id=NEW.tenant_id AND status='open' ORDER BY start_date DESC LIMIT 1;
+  SELECT id INTO v_journal FROM public.accounting_journals WHERE tenant_id=NEW.tenant_id AND code='VT' LIMIT 1;
+  IF v_year IS NULL OR v_journal IS NULL THEN RETURN NEW; END IF;
+  SELECT id INTO v_debit FROM public.accounting_accounts WHERE tenant_id=NEW.tenant_id AND code=CASE NEW.payment_method WHEN 'card' THEN '512' WHEN 'credit' THEN '411' WHEN 'mobile_money' THEN '532' ELSE '531' END LIMIT 1;
+  SELECT id INTO v_client FROM public.accounting_accounts WHERE tenant_id=NEW.tenant_id AND code='411' LIMIT 1;
+  SELECT id INTO v_revenue FROM public.accounting_accounts WHERE tenant_id=NEW.tenant_id AND code='701' LIMIT 1;
+  SELECT id INTO v_tax FROM public.accounting_accounts WHERE tenant_id=NEW.tenant_id AND code='4457' LIMIT 1;
+  IF v_debit IS NULL OR v_client IS NULL OR v_revenue IS NULL THEN RETURN NEW; END IF;
+  v_paid:=LEAST(GREATEST(NEW.paid_amount,0),NEW.total);
+  v_remaining:=GREATEST(NEW.total-v_paid,0);
+  v_net:=GREATEST(NEW.total-NEW.tax_amount,0);
+  v_entry:=gen_random_uuid();
+  INSERT INTO public.accounting_entries(id,tenant_id,fiscal_year_id,journal_id,entry_number,entry_date,description,status,source_module,source_id,source_reference,currency)
+  VALUES(v_entry,NEW.tenant_id,v_year,v_journal,NEW.sale_number,NEW.created_at::DATE,'Vente '||NEW.sale_number,'validated','sales',NEW.id::TEXT,NEW.sale_number,'HTG')
+  ON CONFLICT(tenant_id,source_module,source_id) DO NOTHING;
+  IF NOT FOUND THEN RETURN NEW; END IF;
+  IF v_paid>0 THEN INSERT INTO public.accounting_entry_lines(tenant_id,entry_id,account_id,debit,credit,debit_base,credit_base)
+    VALUES(NEW.tenant_id,v_entry,v_debit,v_paid,0,v_paid,0); END IF;
+  IF v_remaining>0 THEN INSERT INTO public.accounting_entry_lines(tenant_id,entry_id,account_id,debit,credit,debit_base,credit_base)
+    VALUES(NEW.tenant_id,v_entry,v_client,v_remaining,0,v_remaining,0); END IF;
+  INSERT INTO public.accounting_entry_lines(tenant_id,entry_id,account_id,debit,credit,debit_base,credit_base)
+  VALUES(NEW.tenant_id,v_entry,v_revenue,0,v_net,0,v_net);
+  IF NEW.tax_amount>0 AND v_tax IS NOT NULL THEN INSERT INTO public.accounting_entry_lines(tenant_id,entry_id,account_id,debit,credit,debit_base,credit_base)
+    VALUES(NEW.tenant_id,v_entry,v_tax,0,NEW.tax_amount,0,NEW.tax_amount); END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS sales_post_accounting ON public.sales;
+CREATE TRIGGER sales_post_accounting AFTER INSERT ON public.sales
+FOR EACH ROW EXECUTE FUNCTION public.post_sale_accounting();
+
+CREATE OR REPLACE FUNCTION public.post_expense_accounting()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE v_year UUID; v_journal UUID; v_entry UUID; v_expense UUID; v_payment UUID;
+BEGIN
+  SELECT id INTO v_year FROM public.accounting_fiscal_years WHERE tenant_id=NEW.tenant_id AND status='open' ORDER BY start_date DESC LIMIT 1;
+  SELECT id INTO v_journal FROM public.accounting_journals WHERE tenant_id=NEW.tenant_id AND code='OD' LIMIT 1;
+  IF v_year IS NULL OR v_journal IS NULL THEN RETURN NEW; END IF;
+  SELECT id INTO v_expense FROM public.accounting_accounts WHERE tenant_id=NEW.tenant_id AND code='661' LIMIT 1;
+  SELECT id INTO v_payment FROM public.accounting_accounts WHERE tenant_id=NEW.tenant_id AND code=CASE NEW.payment_method WHEN 'card' THEN '512' WHEN 'mobile_money' THEN '532' ELSE '531' END LIMIT 1;
+  IF v_expense IS NULL OR v_payment IS NULL THEN RETURN NEW; END IF;
+  v_entry:=gen_random_uuid();
+  INSERT INTO public.accounting_entries(id,tenant_id,fiscal_year_id,journal_id,entry_number,entry_date,description,status,source_module,source_id,currency)
+  VALUES(v_entry,NEW.tenant_id,v_year,v_journal,'DEP-'||substr(NEW.id::TEXT,1,8),NEW.expense_date,NEW.description,'validated','expenses',NEW.id::TEXT,'HTG')
+  ON CONFLICT(tenant_id,source_module,source_id) DO NOTHING;
+  IF NOT FOUND THEN RETURN NEW; END IF;
+  INSERT INTO public.accounting_entry_lines(tenant_id,entry_id,account_id,debit,credit,debit_base,credit_base)
+  VALUES(NEW.tenant_id,v_entry,v_expense,NEW.amount,0,NEW.amount,0),
+        (NEW.tenant_id,v_entry,v_payment,0,NEW.amount,0,NEW.amount);
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS expenses_post_accounting ON public.expenses;
+CREATE TRIGGER expenses_post_accounting AFTER INSERT ON public.expenses
+FOR EACH ROW EXECUTE FUNCTION public.post_expense_accounting();
+
+CREATE OR REPLACE FUNCTION public.post_purchase_accounting()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE v_year UUID; v_journal UUID; v_entry UUID; v_purchase UUID; v_cash UUID; v_supplier UUID;
+DECLARE v_paid NUMERIC(18,2); v_remaining NUMERIC(18,2);
+BEGIN
+  IF NEW.status NOT IN ('partial','received') THEN RETURN NEW; END IF;
+  SELECT id INTO v_year FROM public.accounting_fiscal_years WHERE tenant_id=NEW.tenant_id AND status='open' ORDER BY start_date DESC LIMIT 1;
+  SELECT id INTO v_journal FROM public.accounting_journals WHERE tenant_id=NEW.tenant_id AND code='ACH' LIMIT 1;
+  IF v_year IS NULL OR v_journal IS NULL THEN RETURN NEW; END IF;
+  SELECT id INTO v_purchase FROM public.accounting_accounts WHERE tenant_id=NEW.tenant_id AND code='607' LIMIT 1;
+  SELECT id INTO v_cash FROM public.accounting_accounts WHERE tenant_id=NEW.tenant_id AND code='531' LIMIT 1;
+  SELECT id INTO v_supplier FROM public.accounting_accounts WHERE tenant_id=NEW.tenant_id AND code='401' LIMIT 1;
+  IF v_purchase IS NULL OR v_cash IS NULL OR v_supplier IS NULL THEN RETURN NEW; END IF;
+  v_paid:=LEAST(GREATEST(NEW.paid_amount,0),NEW.total_amount);
+  v_remaining:=GREATEST(NEW.total_amount-v_paid,0);
+  v_entry:=gen_random_uuid();
+  INSERT INTO public.accounting_entries(id,tenant_id,fiscal_year_id,journal_id,entry_number,entry_date,description,status,source_module,source_id,source_reference,currency)
+  VALUES(v_entry,NEW.tenant_id,v_year,v_journal,NEW.purchase_number,COALESCE(NEW.received_at::DATE,CURRENT_DATE),'Achat '||NEW.purchase_number,'validated','purchases',NEW.id::TEXT,NEW.purchase_number,'HTG')
+  ON CONFLICT(tenant_id,source_module,source_id) DO NOTHING;
+  IF NOT FOUND THEN RETURN NEW; END IF;
+  INSERT INTO public.accounting_entry_lines(tenant_id,entry_id,account_id,debit,credit,debit_base,credit_base)
+  VALUES(NEW.tenant_id,v_entry,v_purchase,NEW.total_amount,0,NEW.total_amount,0);
+  IF v_paid>0 THEN INSERT INTO public.accounting_entry_lines(tenant_id,entry_id,account_id,debit,credit,debit_base,credit_base)
+    VALUES(NEW.tenant_id,v_entry,v_cash,0,v_paid,0,v_paid); END IF;
+  IF v_remaining>0 THEN INSERT INTO public.accounting_entry_lines(tenant_id,entry_id,account_id,debit,credit,debit_base,credit_base)
+    VALUES(NEW.tenant_id,v_entry,v_supplier,0,v_remaining,0,v_remaining); END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS purchases_post_accounting ON public.purchases;
+CREATE TRIGGER purchases_post_accounting AFTER INSERT OR UPDATE OF status ON public.purchases
+FOR EACH ROW EXECUTE FUNCTION public.post_purchase_accounting();
+
+CREATE OR REPLACE FUNCTION public.post_mobile_money_accounting()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE v_year UUID; v_journal UUID; v_entry UUID; v_provider UUID; v_cash UUID; v_direction TEXT;
+BEGIN
+  IF NEW.status <> 'completed' THEN RETURN NEW; END IF;
+  SELECT id INTO v_year FROM public.accounting_fiscal_years WHERE tenant_id=NEW.tenant_id AND status='open' ORDER BY start_date DESC LIMIT 1;
+  SELECT id INTO v_journal FROM public.accounting_journals WHERE tenant_id=NEW.tenant_id AND code='MM' LIMIT 1;
+  IF v_year IS NULL OR v_journal IS NULL THEN RETURN NEW; END IF;
+  SELECT id INTO v_provider FROM public.accounting_accounts WHERE tenant_id=NEW.tenant_id AND code=CASE NEW.provider WHEN 'moncash' THEN '532' ELSE '533' END LIMIT 1;
+  SELECT id INTO v_cash FROM public.accounting_accounts WHERE tenant_id=NEW.tenant_id AND code='531' LIMIT 1;
+  IF v_provider IS NULL OR v_cash IS NULL THEN RETURN NEW; END IF;
+  v_direction:=CASE NEW.tx_type WHEN 'deposit' THEN 'in' WHEN 'withdrawal' THEN 'out' ELSE NEW.balance_direction END;
+  IF v_direction IS NULL THEN RETURN NEW; END IF;
+  v_entry:=gen_random_uuid();
+  INSERT INTO public.accounting_entries(id,tenant_id,fiscal_year_id,journal_id,entry_number,entry_date,description,status,source_module,source_id,source_reference,currency)
+  VALUES(v_entry,NEW.tenant_id,v_year,v_journal,NEW.reference,NEW.created_at::DATE,upper(NEW.provider)||' '||NEW.tx_type,'validated','mobile_money',NEW.id::TEXT,NEW.reference,'HTG')
+  ON CONFLICT(tenant_id,source_module,source_id) DO NOTHING;
+  IF NOT FOUND THEN RETURN NEW; END IF;
+  IF v_direction='in' THEN
+    INSERT INTO public.accounting_entry_lines(tenant_id,entry_id,account_id,debit,credit,debit_base,credit_base)
+    VALUES(NEW.tenant_id,v_entry,v_provider,NEW.total_amount,0,NEW.total_amount,0),
+          (NEW.tenant_id,v_entry,v_cash,0,NEW.total_amount,0,NEW.total_amount);
+  ELSE
+    INSERT INTO public.accounting_entry_lines(tenant_id,entry_id,account_id,debit,credit,debit_base,credit_base)
+    VALUES(NEW.tenant_id,v_entry,v_cash,NEW.total_amount,0,NEW.total_amount,0),
+          (NEW.tenant_id,v_entry,v_provider,0,NEW.total_amount,0,NEW.total_amount);
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS mobile_money_post_accounting ON public.mobile_money_transactions;
+CREATE TRIGGER mobile_money_post_accounting AFTER INSERT ON public.mobile_money_transactions
+FOR EACH ROW EXECUTE FUNCTION public.post_mobile_money_accounting();
+
+CREATE OR REPLACE FUNCTION public.prevent_accounting_mutation()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.status='validated' THEN RAISE EXCEPTION 'Une écriture validée ne peut pas être modifiée ou supprimée directement'; END IF;
+  RETURN COALESCE(NEW,OLD);
+END;
+$$;
+
+DROP TRIGGER IF EXISTS accounting_entries_immutable_validated ON public.accounting_entries;
+CREATE TRIGGER accounting_entries_immutable_validated BEFORE UPDATE OR DELETE ON public.accounting_entries
+FOR EACH ROW EXECUTE FUNCTION public.prevent_accounting_mutation();
+
+CREATE OR REPLACE FUNCTION public.prevent_accounting_line_mutation()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE v_status TEXT;
+BEGIN
+  SELECT status INTO v_status FROM public.accounting_entries WHERE id=COALESCE(NEW.entry_id,OLD.entry_id);
+  IF v_status='validated' THEN RAISE EXCEPTION 'Les lignes d’une écriture validée ne peuvent pas être modifiées'; END IF;
+  RETURN COALESCE(NEW,OLD);
+END;
+$$;
+
+DROP TRIGGER IF EXISTS accounting_entry_lines_immutable_validated ON public.accounting_entry_lines;
+CREATE TRIGGER accounting_entry_lines_immutable_validated BEFORE UPDATE OR DELETE ON public.accounting_entry_lines
+FOR EACH ROW EXECUTE FUNCTION public.prevent_accounting_line_mutation();
+
+CREATE OR REPLACE FUNCTION public.post_cash_movement_accounting()
+RETURNS TRIGGER LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE v_year UUID; v_journal UUID; v_entry UUID; v_cash UUID; v_counterpart UUID; v_debit UUID; v_credit UUID;
+BEGIN
+  IF NEW.type IN ('sale','expense') THEN RETURN NEW; END IF;
+  SELECT id INTO v_year FROM public.accounting_fiscal_years WHERE tenant_id=NEW.tenant_id AND status='open' ORDER BY start_date DESC LIMIT 1;
+  SELECT id INTO v_journal FROM public.accounting_journals WHERE tenant_id=NEW.tenant_id AND code='CAI' LIMIT 1;
+  IF v_year IS NULL OR v_journal IS NULL THEN RETURN NEW; END IF;
+  SELECT id INTO v_cash FROM public.accounting_accounts WHERE tenant_id=NEW.tenant_id AND code='531' LIMIT 1;
+  SELECT id INTO v_counterpart FROM public.accounting_accounts WHERE tenant_id=NEW.tenant_id AND code=CASE NEW.type WHEN 'in' THEN '101' ELSE '661' END LIMIT 1;
+  IF v_cash IS NULL OR v_counterpart IS NULL THEN RETURN NEW; END IF;
+  IF NEW.type='out' OR NEW.type='refund' THEN v_debit:=v_counterpart; v_credit:=v_cash;
+  ELSE v_debit:=v_cash; v_credit:=v_counterpart; END IF;
+  v_entry:=gen_random_uuid();
+  INSERT INTO public.accounting_entries(id,tenant_id,fiscal_year_id,journal_id,entry_number,entry_date,description,status,source_module,source_id,currency)
+  VALUES(v_entry,NEW.tenant_id,v_year,v_journal,'CAI-'||substr(NEW.id::TEXT,1,8),NEW.created_at::DATE,COALESCE(NEW.description,'Mouvement de caisse'),'validated','cash_transactions',NEW.id::TEXT,'HTG')
+  ON CONFLICT(tenant_id,source_module,source_id) DO NOTHING;
+  IF NOT FOUND THEN RETURN NEW; END IF;
+  INSERT INTO public.accounting_entry_lines(tenant_id,entry_id,account_id,debit,credit,debit_base,credit_base)
+  VALUES(NEW.tenant_id,v_entry,v_debit,NEW.amount,0,NEW.amount,0),
+        (NEW.tenant_id,v_entry,v_credit,0,NEW.amount,0,NEW.amount);
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS cash_transactions_post_accounting ON public.cash_transactions;
+CREATE TRIGGER cash_transactions_post_accounting AFTER INSERT ON public.cash_transactions
+FOR EACH ROW EXECUTE FUNCTION public.post_cash_movement_accounting();
+
+ALTER TABLE public.accounting_entries
+  ADD COLUMN IF NOT EXISTS store_id UUID,
+  ADD COLUMN IF NOT EXISTS activity_code TEXT,
+  ADD COLUMN IF NOT EXISTS fiscal_period TEXT;
+
+CREATE TABLE IF NOT EXISTS public.accounting_exchange_rates (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  currency_from TEXT NOT NULL,
+  currency_to TEXT NOT NULL,
+  rate NUMERIC(18,6) NOT NULL CHECK (rate > 0),
+  effective_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  created_by UUID REFERENCES public.profiles(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (tenant_id,currency_from,currency_to,effective_date)
+);
+
+CREATE TABLE IF NOT EXISTS public.accounting_fixed_assets (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  asset_code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  category TEXT NOT NULL,
+  acquisition_date DATE NOT NULL,
+  acquisition_cost NUMERIC(18,2) NOT NULL CHECK (acquisition_cost >= 0),
+  residual_value NUMERIC(18,2) NOT NULL DEFAULT 0 CHECK (residual_value >= 0),
+  useful_life_months INTEGER NOT NULL CHECK (useful_life_months > 0),
+  accumulated_depreciation NUMERIC(18,2) NOT NULL DEFAULT 0 CHECK (accumulated_depreciation >= 0),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','disposed','fully_depreciated')),
+  store_id UUID,
+  notes TEXT,
+  created_by UUID REFERENCES public.profiles(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (tenant_id,asset_code)
+);
+
+CREATE TABLE IF NOT EXISTS public.accounting_dimensions (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  tenant_id UUID NOT NULL REFERENCES public.tenants(id) ON DELETE CASCADE,
+  code TEXT NOT NULL,
+  name TEXT NOT NULL,
+  dimension_type TEXT NOT NULL CHECK (dimension_type IN ('store','agency','activity')),
+  store_id UUID,
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (tenant_id,dimension_type,code)
+);
+
+ALTER TABLE public.accounting_exchange_rates ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.accounting_fixed_assets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.accounting_dimensions ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "accounting_exchange_rates_tenant" ON public.accounting_exchange_rates
+  FOR ALL USING (tenant_id IN (SELECT public.get_user_tenant_ids()) OR public.is_super_admin())
+  WITH CHECK (public.has_tenant_permission(tenant_id,'accounting.write') OR public.is_super_admin());
+CREATE POLICY "accounting_fixed_assets_tenant" ON public.accounting_fixed_assets
+  FOR ALL USING (tenant_id IN (SELECT public.get_user_tenant_ids()) OR public.is_super_admin())
+  WITH CHECK (public.has_tenant_permission(tenant_id,'accounting.write') OR public.is_super_admin());
+CREATE POLICY "accounting_dimensions_tenant" ON public.accounting_dimensions
+  FOR ALL USING (tenant_id IN (SELECT public.get_user_tenant_ids()) OR public.is_super_admin())
+  WITH CHECK (public.has_tenant_permission(tenant_id,'accounting.write') OR public.is_super_admin());
+
+CREATE OR REPLACE FUNCTION public.close_accounting_fiscal_year(p_year_id UUID)
+RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE v_tenant UUID; v_open_count INTEGER;
+BEGIN
+  SELECT tenant_id INTO v_tenant FROM public.accounting_fiscal_years WHERE id=p_year_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Exercice introuvable'; END IF;
+  IF NOT public.has_tenant_permission(v_tenant,'accounting.write') AND NOT public.is_super_admin() THEN RAISE EXCEPTION 'Permission insuffisante'; END IF;
+  SELECT COUNT(*) INTO v_open_count FROM public.accounting_entries WHERE fiscal_year_id=p_year_id AND status='draft';
+  IF v_open_count>0 THEN RAISE EXCEPTION 'Clôture refusée : écriture(s) brouillon'; END IF;
+  UPDATE public.accounting_fiscal_years SET status='closed',closed_at=NOW(),closed_by=auth.uid(),updated_at=NOW() WHERE id=p_year_id;
+  RETURN TRUE;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.prevent_closed_year_entry()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE v_status TEXT;
+BEGIN
+  SELECT status INTO v_status FROM public.accounting_fiscal_years WHERE id=NEW.fiscal_year_id;
+  IF v_status='closed' THEN RAISE EXCEPTION 'Exercice clôturé'; END IF;
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS accounting_entries_closed_year_guard ON public.accounting_entries;
+CREATE TRIGGER accounting_entries_closed_year_guard BEFORE INSERT OR UPDATE ON public.accounting_entries
+FOR EACH ROW EXECUTE FUNCTION public.prevent_closed_year_entry();
+
 DROP TRIGGER IF EXISTS trg_protect_subscription_fields ON public.subscriptions;
 CREATE TRIGGER trg_protect_subscription_fields
   BEFORE UPDATE ON public.subscriptions
@@ -1772,7 +2135,9 @@ INSERT INTO public.permissions (code, module, description) VALUES
   ('saas.admin', 'Plateforme SaaS', 'Gérer les entreprises, licences et abonnements'),
   ('audit.view', 'Audit & Sécurité', 'Consulter et filtrer le journal d''audit et de traçabilité'),
   ('promotions.manage', 'Promotions & Tarifs', 'Créer, activer et configurer les promotions et tarifs spéciaux'),
-  ('hr.manage', 'Ressources Humaines', 'Gérer les employés, présences, congés et fiches de paie')
+  ('hr.manage', 'Ressources Humaines', 'Gérer les employés, présences, congés et fiches de paie'),
+  ('accounting.view', 'Comptabilité', 'Consulter le plan comptable, journaux, grand livre et états financiers'),
+  ('accounting.write', 'Comptabilité', 'Créer, valider et corriger des écritures comptables')
 ON CONFLICT (code) DO NOTHING;
 
 -- Matrice Rôles-Permissions
@@ -1793,7 +2158,7 @@ JOIN public.permissions p ON p.code IN (
   'pos.sell', 'pos.discount', 'sales.view', 'sales.void', 'sales.refund',
   'products.view', 'products.write', 'stock.adjust', 'purchases.write',
   'customers.write', 'suppliers.write', 'reports.export',
-  'audit.view', 'promotions.manage', 'hr.manage'
+  'audit.view', 'promotions.manage', 'hr.manage', 'accounting.view'
 )
 WHERE r.code = 'manager'
 ON CONFLICT (role_id, permission_id) DO NOTHING;
@@ -1812,7 +2177,7 @@ ON CONFLICT (role_id, permission_id) DO NOTHING;
 
 INSERT INTO public.role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM public.roles r
-JOIN public.permissions p ON p.code IN ('sales.view', 'products.view', 'treasury.write', 'reports.export', 'suppliers.write', 'customers.write', 'audit.view')
+JOIN public.permissions p ON p.code IN ('sales.view', 'products.view', 'treasury.write', 'reports.export', 'suppliers.write', 'customers.write', 'audit.view', 'accounting.view', 'accounting.write')
 WHERE r.code = 'accountant'
 ON CONFLICT (role_id, permission_id) DO NOTHING;
 
@@ -4884,3 +5249,67 @@ BEGIN
 EXCEPTION WHEN OTHERS THEN
   RAISE NOTICE 'pg_cron non disponible : appelez l''Edge Function trial-lifecycle-cron via planificateur externe.';
 END $$;
+
+-- RLS et fonctions du module comptable (créées après les fonctions RBAC)
+ALTER TABLE public.accounting_fiscal_years ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.accounting_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.accounting_journals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.accounting_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.accounting_entry_lines ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "accounting_fiscal_years_tenant" ON public.accounting_fiscal_years
+  FOR ALL USING (tenant_id IN (SELECT public.get_user_tenant_ids()) OR public.is_super_admin())
+  WITH CHECK (public.has_tenant_permission(tenant_id,'accounting.write') OR public.is_super_admin());
+CREATE POLICY "accounting_accounts_tenant" ON public.accounting_accounts
+  FOR ALL USING (tenant_id IN (SELECT public.get_user_tenant_ids()) OR public.is_super_admin())
+  WITH CHECK (public.has_tenant_permission(tenant_id,'accounting.write') OR public.is_super_admin());
+CREATE POLICY "accounting_journals_tenant" ON public.accounting_journals
+  FOR ALL USING (tenant_id IN (SELECT public.get_user_tenant_ids()) OR public.is_super_admin())
+  WITH CHECK (public.has_tenant_permission(tenant_id,'accounting.write') OR public.is_super_admin());
+CREATE POLICY "accounting_entries_tenant" ON public.accounting_entries
+  FOR ALL USING (tenant_id IN (SELECT public.get_user_tenant_ids()) OR public.is_super_admin())
+  WITH CHECK (public.has_tenant_permission(tenant_id,'accounting.write') OR public.is_super_admin());
+CREATE POLICY "accounting_entry_lines_tenant" ON public.accounting_entry_lines
+  FOR ALL USING (tenant_id IN (SELECT public.get_user_tenant_ids()) OR public.is_super_admin())
+  WITH CHECK (public.has_tenant_permission(tenant_id,'accounting.write') OR public.is_super_admin());
+
+CREATE OR REPLACE FUNCTION public.validate_accounting_entry(p_entry_id UUID)
+RETURNS BOOLEAN LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE v_debit NUMERIC(18,2); v_credit NUMERIC(18,2); v_status TEXT; v_tenant UUID;
+BEGIN
+  SELECT status,tenant_id INTO v_status,v_tenant FROM public.accounting_entries WHERE id=p_entry_id;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Écriture comptable introuvable'; END IF;
+  IF v_status='validated' THEN RAISE EXCEPTION 'Écriture déjà validée'; END IF;
+  IF NOT public.has_tenant_permission(v_tenant,'accounting.write') AND NOT public.is_super_admin() THEN RAISE EXCEPTION 'Permission insuffisante'; END IF;
+  SELECT COALESCE(SUM(debit_base),0),COALESCE(SUM(credit_base),0) INTO v_debit,v_credit
+  FROM public.accounting_entry_lines WHERE entry_id=p_entry_id;
+  IF v_debit<=0 OR v_debit<>v_credit THEN RAISE EXCEPTION 'Écriture non équilibrée'; END IF;
+  UPDATE public.accounting_entries SET status='validated',validated_by=auth.uid(),validated_at=NOW(),updated_at=NOW() WHERE id=p_entry_id;
+  RETURN TRUE;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.initialize_accounting_for_tenant(p_tenant_id UUID)
+RETURNS VOID LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE v_year INTEGER:=EXTRACT(YEAR FROM NOW())::INTEGER;
+BEGIN
+  IF NOT public.has_tenant_permission(p_tenant_id,'accounting.write') AND NOT public.is_super_admin() THEN RAISE EXCEPTION 'Permission insuffisante'; END IF;
+  INSERT INTO public.accounting_accounts(tenant_id,code,name,account_type,normal_balance) VALUES
+    (p_tenant_id,'101','Capital','equity','credit'),(p_tenant_id,'110','Résultat reporté','equity','credit'),
+    (p_tenant_id,'411','Clients','asset','debit'),(p_tenant_id,'401','Fournisseurs','liability','credit'),
+    (p_tenant_id,'512','Banque','asset','debit'),(p_tenant_id,'531','Caisse espèces','asset','debit'),
+    (p_tenant_id,'532','MonCash','asset','debit'),(p_tenant_id,'533','NatCash','asset','debit'),
+    (p_tenant_id,'607','Achats de marchandises','expense','debit'),(p_tenant_id,'641','Salaires','expense','debit'),
+    (p_tenant_id,'661','Charges financières','expense','debit'),(p_tenant_id,'701','Ventes de marchandises','income','credit'),
+    (p_tenant_id,'4457','TVA collectée','liability','credit'),(p_tenant_id,'4456','TVA déductible','liability','debit')
+  ON CONFLICT(tenant_id,code) DO NOTHING;
+  INSERT INTO public.accounting_journals(tenant_id,code,name,journal_type) VALUES
+    (p_tenant_id,'VT','Journal des ventes','sales'),(p_tenant_id,'ACH','Journal des achats','purchases'),
+    (p_tenant_id,'CAI','Journal de caisse','cash'),(p_tenant_id,'BAN','Journal bancaire','bank'),
+    (p_tenant_id,'MM','MonCash / NatCash','mobile_money'),(p_tenant_id,'OD','Opérations diverses','general')
+  ON CONFLICT(tenant_id,code) DO NOTHING;
+  INSERT INTO public.accounting_fiscal_years(tenant_id,name,start_date,end_date,status)
+  VALUES(p_tenant_id,v_year::TEXT,make_date(v_year,1,1),make_date(v_year,12,31),'open')
+  ON CONFLICT(tenant_id,name) DO NOTHING;
+END;
+$$;

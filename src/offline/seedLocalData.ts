@@ -55,6 +55,8 @@ const ALL_PERMISSIONS: { code: PermissionCode; module: string; description: stri
   { code: 'audit.view', module: 'Audit & Sécurité', description: "Consulter et filtrer le journal d'audit et de traçabilité" },
   { code: 'promotions.manage', module: 'Promotions & Tarifs', description: 'Créer, activer et configurer les promotions et tarifs spéciaux' },
   { code: 'hr.manage', module: 'Ressources Humaines', description: 'Gérer les employés, présences, congés et fiches de paie' },
+  { code: 'accounting.view', module: 'Comptabilité', description: 'Consulter le plan comptable, journaux, grand livre et états financiers' },
+  { code: 'accounting.write', module: 'Comptabilité', description: 'Créer, valider et corriger des écritures comptables' },
   { code: 'saas.admin', module: 'Plateforme SaaS', description: 'Gérer les entreprises, licences et abonnements' },
 ];
 
@@ -77,6 +79,7 @@ export const ROLE_DEFAULT_PERMS: Record<RoleCode, PermissionCode[]> = {
     'audit.view',
     'promotions.manage',
     'hr.manage',
+    'accounting.view',
   ],
   cashier: ['pos.sell', 'sales.view', 'products.view', 'customers.write'],
   stock_keeper: ['products.view', 'products.write', 'stock.adjust', 'purchases.write', 'suppliers.write'],
@@ -88,6 +91,8 @@ export const ROLE_DEFAULT_PERMS: Record<RoleCode, PermissionCode[]> = {
     'suppliers.write',
     'customers.write',
     'audit.view',
+    'accounting.view',
+    'accounting.write',
   ],
 };
 

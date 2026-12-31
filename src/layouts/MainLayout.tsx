@@ -44,6 +44,7 @@ import {
   HardDrive,
   Sun,
   Moon,
+  Landmark,
 } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../offline/dexieDb';
@@ -102,6 +103,7 @@ const NAV_ITEMS: NavItemConfig[] = [
   { id: 'treasury', label: 'Trésorerie', icon: Wallet, requiredAnyPerm: ['treasury.write', 'pos.sell'] },
   { id: 'mobile_money', label: 'MonCash / NatCash', icon: Smartphone, requiredAnyPerm: ['treasury.write', 'pos.sell'] },
   { id: 'reports', label: 'Rapports', icon: PieChart, requiredPerm: 'reports.export' },
+  { id: 'accounting', label: 'Comptabilité', icon: Landmark, requiredPerm: 'accounting.view' },
   { id: 'hr', label: 'Ressources Humaines', icon: IdCard, requiredPerm: 'hr.manage' },
   { id: 'users', label: 'Utilisateurs', icon: UserCog, requiredPerm: 'users.manage' },
   { id: 'audit', label: "Journal d'Audit", icon: FileSearch, requiredPerm: 'audit.view' },

@@ -67,6 +67,8 @@ export type PermissionCode =
   | 'suppliers.write'
   | 'treasury.write'
   | 'reports.export'
+  | 'accounting.view'
+  | 'accounting.write'
   | 'users.manage'
   | 'settings.manage'
   | 'audit.view'
@@ -201,6 +203,110 @@ export interface TenantSettings {
   mobile_money_opening_balances?: Partial<Record<MobileMoneyProvider, number>>;
   product_label_config?: import('../utils/labelTemplates').ProductLabelConfig;
   updated_at: string;
+}
+
+export type AccountingAccountType = 'asset' | 'liability' | 'equity' | 'income' | 'expense';
+export type AccountingEntryStatus = 'draft' | 'validated' | 'cancelled';
+
+export interface AccountingAccount {
+  id: string;
+  tenant_id: string;
+  code: string;
+  name: string;
+  account_type: AccountingAccountType;
+  normal_balance: 'debit' | 'credit';
+  parent_id?: string;
+  currency: string;
+  is_active: boolean;
+  allow_manual: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AccountingFiscalYear {
+  id: string;
+  tenant_id: string;
+  name: string;
+  start_date: string;
+  end_date: string;
+  status: 'open' | 'closed';
+}
+
+export interface AccountingJournal {
+  id: string;
+  tenant_id: string;
+  code: string;
+  name: string;
+  journal_type: 'sales' | 'purchases' | 'cash' | 'bank' | 'mobile_money' | 'general';
+  is_active: boolean;
+}
+
+export interface AccountingEntry {
+  id: string;
+  tenant_id: string;
+  fiscal_year_id: string;
+  journal_id: string;
+  entry_number: string;
+  entry_date: string;
+  description: string;
+  status: AccountingEntryStatus;
+  source_module: string;
+  source_id?: string;
+  source_reference?: string;
+  correction_of?: string;
+  currency: string;
+  exchange_rate: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AccountingEntryLine {
+  id: string;
+  tenant_id: string;
+  entry_id: string;
+  account_id: string;
+  description?: string;
+  debit: number;
+  credit: number;
+  debit_base: number;
+  credit_base: number;
+}
+
+export interface AccountingFixedAsset {
+  id: string;
+  tenant_id: string;
+  asset_code: string;
+  name: string;
+  category: string;
+  acquisition_date: string;
+  acquisition_cost: number;
+  residual_value: number;
+  useful_life_months: number;
+  accumulated_depreciation: number;
+  status: 'active' | 'disposed' | 'fully_depreciated';
+  store_id?: string;
+  notes?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AccountingDimension {
+  id: string;
+  tenant_id: string;
+  code: string;
+  name: string;
+  dimension_type: 'store' | 'agency' | 'activity';
+  store_id?: string;
+  is_active: boolean;
+}
+
+export interface AccountingExchangeRate {
+  id: string;
+  tenant_id: string;
+  currency_from: string;
+  currency_to: string;
+  rate: number;
+  effective_date: string;
 }
 
 export interface Subscription {
@@ -1114,6 +1220,7 @@ export type AppModuleId =
   | 'treasury'
   | 'mobile_money'
   | 'reports'
+  | 'accounting'
   | 'hr'
   | 'users'
   | 'audit'

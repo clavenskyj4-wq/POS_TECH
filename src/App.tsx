@@ -27,6 +27,7 @@ import { PurchasesPage } from './pages/PurchasesPage';
 import { TreasuryPage } from './pages/TreasuryPage';
 import { MobileMoneyPage } from './pages/MobileMoneyPage';
 import { ReportsPage } from './pages/ReportsPage';
+import { AccountingPage } from './pages/AccountingPage';
 import { HRPage } from './pages/HRPage';
 import { UsersPage } from './pages/UsersPage';
 import { AuditLogPage } from './pages/AuditLogPage';
@@ -89,6 +90,8 @@ const AppContent: React.FC<AppContentProps> = ({ desktopSetupDone, onDesktopSetu
         return hasPermission('treasury.write') || hasPermission('pos.sell');
       case 'reports':
         return hasPermission('reports.export');
+      case 'accounting':
+        return hasPermission('accounting.view');
       case 'hr':
         return hasPermission('hr.manage');
       case 'users':
@@ -315,6 +318,8 @@ const AppContent: React.FC<AppContentProps> = ({ desktopSetupDone, onDesktopSetu
           );
         case 'reports':
           return <ReportsPage />;
+        case 'accounting':
+          return <AccountingPage />;
         case 'hr':
           return <HRPage />;
         case 'users':
